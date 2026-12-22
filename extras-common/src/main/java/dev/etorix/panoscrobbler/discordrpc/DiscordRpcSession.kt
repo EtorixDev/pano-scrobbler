@@ -13,13 +13,21 @@ import java.util.concurrent.Executors
  * and retries are refused until its binding and any late connection have been cleaned up.
  */
 class DiscordRpcSession(
-    private val createBinding: (Events) -> Binding,
+    private val createBinding: (Events, String) -> Binding,
     private val elapsedRealtime: () -> Long,
     private val worker: Executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "DiscordRpc").apply { isDaemon = true }
     },
     private val responseTimeoutMs: Long = 10_000,
 ) {
+    constructor(
+        createBinding: (Events) -> Binding,
+        elapsedRealtime: () -> Long,
+        worker: Executor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "DiscordRpc").apply { isDaemon = true }
+        },
+        responseTimeoutMs: Long = 10_000,
+    ) : this({ events, _ -> createBinding(events) }, elapsedRealtime, worker, responseTimeoutMs)
     enum class Failure(val persistent: Boolean, val dropsConnection: Boolean = true) {
         NOT_INSTALLED(true),
         REJECTED(true),
@@ -51,8 +59,9 @@ class DiscordRpcSession(
     }
 
     private val lock = Any()
+    private var target: String? = null
     private var current: Session? = null
-    private var retired: Session? = null
+    private val retired = ArrayDeque<Session>()
     private var workerRunning = false
     private var pending: Request? = null
     private var consecutiveFailures = 0
@@ -64,8 +73,8 @@ class DiscordRpcSession(
 
     private class Frame(val value: String, val nonce: String?)
 
-    private inner class Session : Events {
-        val binding = createBinding(this)
+    private inner class Session(target: String) : Events {
+        val binding = createBinding(this, target)
         var bindStarted = false
         var connect: (() -> Connection?)? = null
         var connectStarted = false
@@ -104,10 +113,19 @@ class DiscordRpcSession(
         }
     }
 
-    suspend fun setActivity(nonce: String, frame: String): Boolean {
+    suspend fun setActivity(nonce: String, frame: String, target: String = ""): Boolean {
         val request = synchronized(lock) {
-            if (elapsedRealtime() < retryAtElapsedMs || retired != null) return false
-            val session = current ?: Session().also { current = it }
+            if (retired.isNotEmpty()) return false
+            if (this.target != null && this.target != target) {
+                this.target = target
+                resetBackoff()
+                settle(false)
+                retire()
+            } else if (this.target == null) {
+                this.target = target
+            }
+            if (elapsedRealtime() < retryAtElapsedMs) return false
+            val session = current ?: Session(target).also { current = it }
             val previous = pending
             Request(nonce, elapsedRealtime() + responseTimeoutMs).also {
                 pending = it
@@ -184,7 +202,7 @@ class DiscordRpcSession(
         val session = current ?: return
         session.outgoing = null
         current = null // Late READY, nonce replies and service callbacks are now stale.
-        retired = session
+        retired.addLast(session)
         wakeWorker()
     }
 
@@ -207,7 +225,7 @@ class DiscordRpcSession(
     }
 
     private fun nextAction(): (() -> Unit)? {
-        retired?.let { session ->
+        retired.firstOrNull()?.let { session ->
             return {
                 // Release the Android binding before an optional remote cleanup can stall.
                 runCatching { session.binding.unbind() }
@@ -215,7 +233,7 @@ class DiscordRpcSession(
                     session.clearBeforeDisconnect?.let { runCatching { connection.sendFrame(it) } }
                     runCatching { connection.disconnect() }
                 }
-                synchronized(lock) { retired = null }
+                synchronized(lock) { retired.removeFirstOrNull() }
             }
         }
         val session = current ?: return null

@@ -62,7 +62,7 @@ import dev.etorix.panoscrobbler.media.globalTrackEventFlow
 import dev.etorix.panoscrobbler.navigation.DatePickerResult
 import dev.etorix.panoscrobbler.navigation.PanoRoute
 import dev.etorix.panoscrobbler.navigation.PanoTab
-import dev.etorix.panoscrobbler.navigation.PanoTab.Scrobbles.ScrobblesType
+import dev.etorix.panoscrobbler.navigation.PanoTab.Scrobbles.ScrobblesSubTabType
 import dev.etorix.panoscrobbler.navigation.PullToRefreshResult
 import dev.etorix.panoscrobbler.navigation.SubTabClickedResult
 import dev.etorix.panoscrobbler.ui.DismissableNotice
@@ -91,6 +91,7 @@ import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.also_available_on
 import pano_scrobbler.composeapp.generated.resources.charts_custom
 import pano_scrobbler.composeapp.generated.resources.desktop
+import pano_scrobbler.composeapp.generated.resources.lastfm_autocorrect_notice
 import pano_scrobbler.composeapp.generated.resources.loved
 import pano_scrobbler.composeapp.generated.resources.no_scrobbles
 import pano_scrobbler.composeapp.generated.resources.not_running
@@ -116,12 +117,13 @@ fun ScrobblesScreen(
     editDataFlow: Flow<EditScrobbleUtils.EditData>,
     scrobblerStateFlow: StateFlow<ScrobblerState>,
     updateScrobblerState: () -> Unit,
+    loadDrawerData: () -> Unit,
     selectSubTabId: (Int) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: ScrobblesVM = viewModel(key = user.key<ScrobblesVM>()) { ScrobblesVM(user, null) },
 ) {
     val listState = rememberLazyListState()
-    var selectedType by rememberSaveable { mutableStateOf(PanoTab.Scrobbles.ScrobblesType.RECENTS) }
+    var selectedType by rememberSaveable { mutableStateOf(PanoTab.Scrobbles.ScrobblesSubTabType.RECENTS) }
     var timeJumpMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     val tracks = viewModel.tracks.collectAsLazyPagingItems()
     val currentTracks by rememberUpdatedState(tracks)
@@ -131,7 +133,7 @@ fun ScrobblesScreen(
         viewModel.pendingScrobblesWithCount.collectAsStateWithLifecycle()
     else
         remember { mutableStateOf(emptyList<PendingScrobble>() to 0) }
-    val (pendingScrobbles, pendingScrobblesCount) = pendingScrobblesWithCount
+    val [pendingScrobbles, pendingScrobblesCount] = pendingScrobblesWithCount
     val pendingScrobbleLastErrored by if (user.isSelf)
         viewModel.pendingScrobbleLastErrored.collectAsStateWithLifecycle()
     else
@@ -146,6 +148,11 @@ fun ScrobblesScreen(
         it.submitNowPlaying
     }
     val currentSubmitNowPlaying by rememberUpdatedState(submitNowPlaying)
+    val lastfmAutoCorrectNotice by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
+        it.currentAccountType == AccountType.LASTFM &&
+                it.drawerData[AccountType.LASTFM]?.autoCorrectEnabled == true && !it.lastfmAutoCorrectLearnt
+    }
+    var drawerDataLoadPending by remember { mutableStateOf(false) }
     val accountType by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.currentAccountType }
     val otherPlatformsLearnt by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.desktopAppLearnt }
     var pendingScrobblesExpanded by rememberSaveable { mutableStateOf(false) }
@@ -158,15 +165,19 @@ fun ScrobblesScreen(
     var shouldAutoScrollToUpdatedTopTrack by remember { mutableStateOf(false) }
     val pendingScrobblesHeader =
         stringResource(Res.string.pending_scrobbles) + ": " + pendingScrobblesCount
-    val canLove = accountType != AccountType.PLEROMA
+    val canLove = accountType !in arrayOf(AccountType.PLEROMA, AccountType.TEALFM)
 
     val scope = rememberCoroutineScope()
 
     val canEditOrDelete by remember(selectedType, accountType) {
         mutableStateOf(
             !PlatformStuff.isTv &&
-                    selectedType != PanoTab.Scrobbles.ScrobblesType.LOVED &&
-                    accountType !in arrayOf(AccountType.FILE, AccountType.PLEROMA)
+                    selectedType != PanoTab.Scrobbles.ScrobblesSubTabType.LOVED &&
+                    accountType !in arrayOf(
+                AccountType.FILE,
+                AccountType.PLEROMA,
+                AccountType.TEALFM
+            )
         )
     }
 
@@ -191,8 +202,9 @@ fun ScrobblesScreen(
                 ScrobblerState.Unknown,
                 ScrobblerState.Running,
                     -> {
-                    if (!otherPlatformsLearnt && canEditOrDelete &&
-                        !PlatformStuff.isTv && !PlatformStuff.isDesktop
+                    if ((!otherPlatformsLearnt && canEditOrDelete &&
+                                !PlatformStuff.isTv && !PlatformStuff.isDesktop) ||
+                        (lastfmAutoCorrectNotice && !PlatformStuff.isTv)
                     ) {
                         index += 1
                     }
@@ -200,8 +212,8 @@ fun ScrobblesScreen(
             }
         }
 
-        if (selectedType == ScrobblesType.RECENTS && user.isSelf && pendingScrobbles.isNotEmpty()) {
-            index += 1 + pendingScrobbles.size + 1
+        if (selectedType == ScrobblesSubTabType.RECENTS && user.isSelf && pendingScrobbles.isNotEmpty()) {
+            index += 1 + (if (pendingScrobbleLastErrored != null) 1 else 0) + pendingScrobbles.size + 1
         }
 
         return index
@@ -210,12 +222,12 @@ fun ScrobblesScreen(
     LaunchedEffect(user, selectedType, timeJumpMillis, total, timeJumpMenuShown) {
         if (timeJumpMenuShown) {
             onTitleChange(getString(Res.string.time_jump))
-            selectSubTabId(ScrobblesType.TIME_JUMP.ordinal)
+            selectSubTabId(ScrobblesSubTabType.TIME_JUMP.ordinal)
             return@LaunchedEffect
         }
 
         when (selectedType) {
-            PanoTab.Scrobbles.ScrobblesType.LOVED -> {
+            PanoTab.Scrobbles.ScrobblesSubTabType.LOVED -> {
                 viewModel.setScrobblesInput(
                     ScrobblesInput(
                         showScrobbleSources = showScrobbleSources,
@@ -234,7 +246,7 @@ fun ScrobblesScreen(
                 selectSubTabId(selectedType.ordinal)
             }
 
-            PanoTab.Scrobbles.ScrobblesType.TIME_JUMP -> {
+            PanoTab.Scrobbles.ScrobblesSubTabType.TIME_JUMP -> {
                 val timeJumpMillis = timeJumpMillis
 
                 if (timeJumpMillis != null) {
@@ -252,7 +264,7 @@ fun ScrobblesScreen(
                 selectSubTabId(selectedType.ordinal)
             }
 
-            PanoTab.Scrobbles.ScrobblesType.RECENTS -> {
+            PanoTab.Scrobbles.ScrobblesSubTabType.RECENTS -> {
                 viewModel.setScrobblesInput(
                     ScrobblesInput(showScrobbleSources = showScrobbleSources)
                 )
@@ -269,7 +281,7 @@ fun ScrobblesScreen(
     }
 
     LaunchedEffect(user) {
-        if (user.isSelf && selectedType == ScrobblesType.RECENTS) {
+        if (user.isSelf && selectedType == ScrobblesSubTabType.RECENTS) {
             currentTracks.refresh()
         }
     }
@@ -292,10 +304,12 @@ fun ScrobblesScreen(
         selectedType,
         scrobblerState,
         pendingScrobbles,
+        pendingScrobbleLastErrored,
         otherPlatformsLearnt,
+        lastfmAutoCorrectNotice,
         canEditOrDelete,
     ) {
-        if (selectedType != ScrobblesType.RECENTS) {
+        if (selectedType != ScrobblesSubTabType.RECENTS) {
             topTrackKeyBeforeRefresh = null
             shouldAutoScrollToUpdatedTopTrack = false
             return@LaunchedEffect
@@ -389,8 +403,18 @@ fun ScrobblesScreen(
         }
     }
 
+    LifecycleResumeEffect(Unit) {
+        if (drawerDataLoadPending) {
+            loadDrawerData()
+            drawerDataLoadPending = false
+        }
+
+        onPauseOrDispose { }
+    }
+
     ResultEffect<PullToRefreshResult> {
         if (it.tab == PanoTab.Scrobbles || it.tab == PanoTab.ScrobblesNoSubtabs) {
+            currentViewModel.retryPendingScrobbles()
             if (currentTracks.loadState.refresh !is LoadState.Loading) {
                 currentTracks.refresh()
             }
@@ -398,7 +422,7 @@ fun ScrobblesScreen(
     }
 
     LaunchedEffect(user.isSelf, selectedType) {
-        if (!user.isSelf || selectedType != ScrobblesType.RECENTS) {
+        if (!user.isSelf || selectedType != ScrobblesSubTabType.RECENTS) {
             return@LaunchedEffect
         }
 
@@ -569,16 +593,17 @@ fun ScrobblesScreen(
 
     ResultEffect<SubTabClickedResult> { res ->
         when (res.id) {
-            PanoTab.Scrobbles.ScrobblesType.REFRESH.ordinal -> {
+            PanoTab.Scrobbles.ScrobblesSubTabType.REFRESH.ordinal -> {
+                currentViewModel.retryPendingScrobbles()
                 if (tracks.loadState.refresh !is LoadState.Loading) {
                     tracks.refresh()
                     scrollToTopOnLoad = true
                 }
             }
 
-            PanoTab.Scrobbles.ScrobblesType.RECENTS.ordinal -> {
-                val reselected = selectedType == ScrobblesType.RECENTS && timeJumpMillis == null
-                selectedType = PanoTab.Scrobbles.ScrobblesType.RECENTS
+            PanoTab.Scrobbles.ScrobblesSubTabType.RECENTS.ordinal -> {
+                val reselected = selectedType == ScrobblesSubTabType.RECENTS && timeJumpMillis == null
+                selectedType = PanoTab.Scrobbles.ScrobblesSubTabType.RECENTS
                 timeJumpMillis = null
                 if (reselected && tracks.loadState.isIdle) {
                     scrollToTopOnLoad = false
@@ -588,13 +613,13 @@ fun ScrobblesScreen(
                 }
             }
 
-            PanoTab.Scrobbles.ScrobblesType.TIME_JUMP.ordinal -> {
+            PanoTab.Scrobbles.ScrobblesSubTabType.TIME_JUMP.ordinal -> {
                 timeJumpMenuShown = true
             }
 
-            PanoTab.Scrobbles.ScrobblesType.LOVED.ordinal -> {
-                val reselected = selectedType == ScrobblesType.LOVED
-                selectedType = PanoTab.Scrobbles.ScrobblesType.LOVED
+            PanoTab.Scrobbles.ScrobblesSubTabType.LOVED.ordinal -> {
+                val reselected = selectedType == ScrobblesSubTabType.LOVED
+                selectedType = PanoTab.Scrobbles.ScrobblesSubTabType.LOVED
                 timeJumpMillis = null
                 if (reselected && tracks.loadState.isIdle) {
                     scrollToTopOnLoad = false
@@ -604,14 +629,14 @@ fun ScrobblesScreen(
                 }
             }
 
-            PanoTab.Scrobbles.ScrobblesType.RANDOM.ordinal -> {
+            PanoTab.Scrobbles.ScrobblesSubTabType.RANDOM.ordinal -> {
                 onNavigate(PanoRoute.Random(user))
             }
         }
     }
 
     ResultEffect<DatePickerResult> { res ->
-        selectedType = PanoTab.Scrobbles.ScrobblesType.TIME_JUMP
+        selectedType = PanoTab.Scrobbles.ScrobblesSubTabType.TIME_JUMP
         timeJumpMillis = res.timeUtc.timeToLocal().plus((24 * 60 * 60 - 1) * 1000)
         scrollToTopOnLoad = true
     }
@@ -637,9 +662,9 @@ fun ScrobblesScreen(
                     onDismiss = { timeJumpMenuShown = false },
                     onTimeJumpSelected = {
                         selectedType = if (it == null)
-                            ScrobblesType.RECENTS
+                            ScrobblesSubTabType.RECENTS
                         else
-                            ScrobblesType.TIME_JUMP
+                            ScrobblesSubTabType.TIME_JUMP
                         timeJumpMillis = it
                         scrollToTopOnLoad = true
                     },
@@ -719,12 +744,30 @@ fun ScrobblesScreen(
                                         modifier = Modifier.animateItem()
                                     )
                                 }
+                            } else if (lastfmAutoCorrectNotice && !PlatformStuff.isTv) {
+                                item("notice") {
+                                    DismissableNotice(
+                                        title = stringResource(Res.string.lastfm_autocorrect_notice),
+                                        onClick = {
+                                            PlatformStuff.openInBrowser("https://www.last.fm/settings/website")
+                                            drawerDataLoadPending = true
+                                        },
+                                        onDismiss = {
+                                            scope.launch {
+                                                PlatformStuff.mainPrefs.updateData {
+                                                    it.copy(lastfmAutoCorrectLearnt = true)
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.animateItem()
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                if (selectedType == PanoTab.Scrobbles.ScrobblesType.RECENTS && user.isSelf) {
+                if (selectedType == PanoTab.Scrobbles.ScrobblesSubTabType.RECENTS && user.isSelf) {
                     pendingScrobblesListItems(
                         headerText = pendingScrobblesHeader,
                         headerIcon = Icons.HourglassEmpty,
@@ -759,7 +802,7 @@ fun ScrobblesScreen(
                     tracks = tracks,
                     user = user,
                     pkgMap = pkgMap,
-                    fetchAlbumImageIfMissing = selectedType == PanoTab.Scrobbles.ScrobblesType.LOVED,
+                    fetchAlbumImageIfMissing = selectedType == PanoTab.Scrobbles.ScrobblesSubTabType.LOVED,
                     showScrobbleSources = showScrobbleSources,
                     canLove = canLove,
                     canEdit = canEditOrDelete,
@@ -788,7 +831,7 @@ fun ScrobblesScreen(
                     viewModel = viewModel,
                 )
 
-                scrobblesPlaceholdersAndErrors(tracks = tracks)
+                scrobblesPlaceholdersAndErrors(tracks = tracks, onNavigate = onNavigate)
             }
         }
     }

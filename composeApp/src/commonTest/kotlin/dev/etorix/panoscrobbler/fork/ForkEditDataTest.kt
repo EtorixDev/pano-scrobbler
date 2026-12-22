@@ -2,9 +2,12 @@ package dev.etorix.panoscrobbler.fork
 
 import dev.etorix.panoscrobbler.api.lastfm.Album
 import dev.etorix.panoscrobbler.api.lastfm.Artist
+import dev.etorix.panoscrobbler.api.lastfm.FULL_ARTIST_CREDIT_TAG
 import dev.etorix.panoscrobbler.api.lastfm.ImagesUrls
 import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
 import dev.etorix.panoscrobbler.api.lastfm.Track
+import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainzMbidResolver
+import dev.etorix.panoscrobbler.edits.EditScrobbleUtils
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -70,5 +73,60 @@ class ForkEditDataTest {
         for (albumName in listOf<String?>(null, "")) {
             assertNull(editedData(albumName).toTrack(previousTrack).album, "albumName=$albumName")
         }
+    }
+
+    @Test
+    fun historicalEditStripsInvalidatedMusicBrainzIdentifiers() {
+        val orig = ScrobbleData(
+            artist = "Original Artist",
+            track = "Original Title",
+            album = "Original Album",
+            timestamp = 100L,
+            albumArtist = "Original Album Artist",
+            duration = 180_000L,
+            appId = null,
+            extraTags = mapOf(
+                ListenBrainzMbidResolver.RECORDING_MSID to "orig-msid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID to "orig-recording-mbid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_ALBUMID to "orig-release-mbid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_ARTISTID to "orig-artist-mbid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_RELEASEGROUPID to "orig-rg-mbid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_RELEASETRACKID to "orig-track-mbid",
+                ListenBrainzMbidResolver.ISRC to "USRC17607839",
+                FULL_ARTIST_CREDIT_TAG to "Original Artist feat. Guest",
+            ),
+        )
+
+        val changedRecording = EditScrobbleUtils.sanitizeEditedExtraTags(
+            origScrobbleData = orig,
+            artist = "Different Artist",
+            track = "Different Title",
+            album = "Original Album",
+            albumArtist = "Original Album Artist",
+        )
+        assertEquals(
+            mapOf(
+                ListenBrainzMbidResolver.MUSICBRAINZ_ALBUMID to "orig-release-mbid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_RELEASEGROUPID to "orig-rg-mbid",
+            ),
+            changedRecording,
+        )
+
+        val changedAlbumOnly = EditScrobbleUtils.sanitizeEditedExtraTags(
+            origScrobbleData = orig,
+            artist = "Original Artist",
+            track = "Original Title",
+            album = "Different Album",
+            albumArtist = "Original Album Artist",
+        )
+        assertEquals(
+            mapOf(
+                ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID to "orig-recording-mbid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_ARTISTID to "orig-artist-mbid",
+                ListenBrainzMbidResolver.ISRC to "USRC17607839",
+                FULL_ARTIST_CREDIT_TAG to "Original Artist feat. Guest",
+            ),
+            changedAlbumOnly,
+        )
     }
 }

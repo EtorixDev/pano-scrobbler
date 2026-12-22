@@ -5,6 +5,7 @@ import co.touchlab.kermit.Logger
 import dev.etorix.panoscrobbler.automation.Automation
 import dev.etorix.panoscrobbler.media.CommonPlaybackState
 import dev.etorix.panoscrobbler.media.DesktopMediaListener
+import dev.etorix.panoscrobbler.media.ImageBytesOrUri
 import dev.etorix.panoscrobbler.media.MetadataInfo
 import dev.etorix.panoscrobbler.media.PlaybackInfo
 import dev.etorix.panoscrobbler.media.ScrobbleQueue
@@ -66,7 +67,7 @@ object PanoNativeComponents {
     fun onActiveSessionsChanged(uniqueAppIds: Array<String>, appNames: Array<String>) {
         val sessionInfos = uniqueAppIds
             .zip(appNames)
-            .map { (uniqueAppId, appName) ->
+            .map { [uniqueAppId, appName] ->
                 SessionInfo(
                     rawAppId = uniqueAppId,
                     appName = appName,
@@ -85,15 +86,18 @@ object PanoNativeComponents {
         albumArtist: String,
         trackNumber: Int,
         duration: Long,
+        userRating: Float,
         artUrl: String,
         trackUrl: String,
     ) {
-        val artUrl = artUrl.ifEmpty { null }
+        val httpArtUrl = artUrl.ifEmpty { null }
             ?.takeIf {
-                it.toHttpUrlOrNull()?.topPrivateDomain() != null
+                it.length < 1000 && it.toHttpUrlOrNull()
+                    .let { it?.topPrivateDomain() != null && it.scheme == "https" }
             } // i.e. not localhost, IP address, etc
         val normalizedUrlHost = trackUrl.ifEmpty { null }
             ?.toHttpUrlOrNull()?.host
+        val userRating = userRating.takeIf { it >= 0f }
 
         val metadataInfo = MetadataInfo(
             title = title,
@@ -104,11 +108,20 @@ object PanoNativeComponents {
             duration = duration,
 
             // always null for windows
-            artUrl = artUrl,
+            artUrl = httpArtUrl,
+            userRating = userRating,
             normalizedUrlHost = normalizedUrlHost,
         )
 
         desktopMediaListener?.platformMetadataChanged(uniqueAppId, metadataInfo)
+
+        // Linux only
+        if (artUrl.isNotEmpty() && httpArtUrl == null) {
+            desktopMediaListener?.platformArtChanged(
+                uniqueAppId = uniqueAppId,
+                image = ImageBytesOrUri.ImageUri(artUrl)
+            )
+        }
     }
 
     @JvmStatic
@@ -125,6 +138,15 @@ object PanoNativeComponents {
             canSkip = canSkip
         )
         desktopMediaListener?.platformPlaybackStateChanged(uniqueAppId, playbackInfo, canChangeChannel)
+    }
+
+    // only for Windows
+    @JvmStatic
+    fun onAlbumArtChanged(appId: String, artBytes: ByteArray) {
+        desktopMediaListener?.platformArtChanged(
+            uniqueAppId = appId,
+            image = ImageBytesOrUri.ImageBytes(artBytes),
+        )
     }
 
     @JvmStatic
@@ -162,6 +184,9 @@ object PanoNativeComponents {
     }
 
     // external
+
+    @JvmStatic
+    external fun needAlbumArtWindows(need: Boolean)
 
     @JvmStatic
     external fun setLogFilePath(path: String)

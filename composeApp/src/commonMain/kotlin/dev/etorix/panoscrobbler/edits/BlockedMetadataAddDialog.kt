@@ -3,14 +3,17 @@ package dev.etorix.panoscrobbler.edits
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +32,7 @@ import dev.etorix.panoscrobbler.db.BlockedMetadata
 import dev.etorix.panoscrobbler.db.BlockedMetadataDao.Companion.insertLowerCase
 import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.icons.Block
+import dev.etorix.panoscrobbler.icons.Check
 import dev.etorix.panoscrobbler.icons.Icons
 import dev.etorix.panoscrobbler.icons.SkipNext
 import dev.etorix.panoscrobbler.icons.VolumeOffAutoMirrored
@@ -235,7 +239,7 @@ private fun BlockedMetadataAddContent(
 
         ErrorText(errorText)
 
-        OutlinedButton(
+        FilledTonalButton(
             shapes = ButtonDefaults.shapes(),
             onClick = {
                 val newBlockedMetadata = BlockedMetadata(
@@ -259,6 +263,12 @@ private fun BlockedMetadataAddContent(
             },
             modifier = Modifier.align(Alignment.End)
         ) {
+            Icon(
+                imageVector = Icons.Check,
+                contentDescription = null,
+                modifier = Modifier.size(ButtonDefaults.IconSize)
+            )
+            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
             Text(text = stringResource(Res.string.block))
         }
     }

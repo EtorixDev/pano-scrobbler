@@ -3,24 +3,13 @@ package dev.etorix.panoscrobbler.discordrpc
 import dev.etorix.panoscrobbler.PanoNativeComponents
 
 actual object DiscordRpcPlatform {
+    actual fun findDiscordRpcPackages(): List<String> = emptyList()
+
     actual suspend fun update(activity: DiscordActivity): Boolean =
         when (activity) {
             is DiscordActivity.Activity -> {
                 val now = System.currentTimeMillis()
-                val startTimeMillis = if (activity.isPlaying || activity.durationMillis == null)
-                    activity.startTimeMillis
-                else
-                    now - activity.durationMillis
-                val startTimeSecs = startTimeMillis / 1000
-                val endTimeSecs =
-                    if (activity.durationMillis != null && activity.durationMillis > 0) {
-                        if (activity.isPlaying)
-                            startTimeSecs + activity.durationMillis / 1000
-                        else
-                            now / 1000
-                    } else {
-                        0
-                    }
+                val [startTimeMillis, endTimeMillis] = activity.timestampsMillis(now)
 
                 PanoNativeComponents.updateDiscordActivity(
                     clientId = activity.discordClientId,
@@ -28,8 +17,8 @@ actual object DiscordRpcPlatform {
                     state = activity.state,
                     details = activity.details,
                     largeText = activity.largeText,
-                    startTime = startTimeSecs,
-                    endTime = endTimeSecs,
+                    startTime = startTimeMillis / 1000,
+                    endTime = endTimeMillis / 1000,
                     artUrl = activity.artUrl,
                     detailsUrl = activity.detailsUrl,
                     isPlaying = activity.isPlaying,

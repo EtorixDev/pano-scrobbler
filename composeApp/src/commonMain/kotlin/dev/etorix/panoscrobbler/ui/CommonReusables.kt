@@ -123,6 +123,7 @@ import coil3.compose.AsyncImage
 import dev.etorix.panoscrobbler.api.AccountType
 import dev.etorix.panoscrobbler.api.lastfm.ApiException
 import dev.etorix.panoscrobbler.icons.ArrowDropDown
+import dev.etorix.panoscrobbler.icons.Check
 import dev.etorix.panoscrobbler.icons.Error
 import dev.etorix.panoscrobbler.icons.Icons
 import dev.etorix.panoscrobbler.icons.Info
@@ -160,15 +161,15 @@ import pano_scrobbler.composeapp.generated.resources.like_instance
 import pano_scrobbler.composeapp.generated.resources.listenbrainz
 import pano_scrobbler.composeapp.generated.resources.login_submit
 import pano_scrobbler.composeapp.generated.resources.missing_local_network_permission
-import pano_scrobbler.composeapp.generated.resources.no
 import pano_scrobbler.composeapp.generated.resources.ok
 import pano_scrobbler.composeapp.generated.resources.pleroma
 import pano_scrobbler.composeapp.generated.resources.pref_import
+import pano_scrobbler.composeapp.generated.resources.pref_login
 import pano_scrobbler.composeapp.generated.resources.profile_pic
 import pano_scrobbler.composeapp.generated.resources.retry
 import pano_scrobbler.composeapp.generated.resources.scrobble_to_file
+import pano_scrobbler.composeapp.generated.resources.tealfm
 import pano_scrobbler.composeapp.generated.resources.unsupported_api
-import pano_scrobbler.composeapp.generated.resources.yes
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
@@ -262,7 +263,7 @@ fun PanoToggleButtonGroup(
         },
     ) {
         (texts zip icons).forEachIndexed { index, itemToIcon ->
-            val (text, icon) = itemToIcon
+            val [text, icon] = itemToIcon
             val checked = index == selectedIndex
 
             val iconVisible = (checked || mode != PanoToggleButtonsMode.Text) && icon != null
@@ -534,6 +535,7 @@ fun PanoOutlinedSecureTextField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     label: @Composable (TextFieldLabelScope.() -> Unit)? = null,
+    supportingText: @Composable (() -> Unit)? = null,
     isError: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions(
         keyboardType = KeyboardType.Password,
@@ -546,6 +548,7 @@ fun PanoOutlinedSecureTextField(
         modifier = modifier,
         enabled = enabled,
         label = label,
+        supportingText = supportingText,
         isError = isError,
         shape = OutlinedTextFieldDefaults.roundedShape,
         inputTransformation = InputTransformation.byValue { _, proposed ->
@@ -584,7 +587,7 @@ fun <T> ButtonWithDropdown(
             expanded = dropDownShown,
             onDismissRequest = { dropDownShown = false }
         ) {
-            itemToTexts.forEach { (item, text) ->
+            itemToTexts.forEach { [item, text] ->
                 item(
                     onClick = {
                         onItemSelected(item)
@@ -887,6 +890,11 @@ fun VerifyButton(
                         if (gotTlsErrOnLocal) {
                             Text(stringResource(Res.string.add_exception))
                         } else {
+                            Icon(
+                                imageVector = Icons.Check,
+                                contentDescription = null,
+                            )
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                             Text(stringResource(Res.string.login_submit), maxLines = 1)
                         }
                     }
@@ -952,8 +960,10 @@ fun ListLoadError(
 ) {
     val accountType by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.currentAccountType }
     val profileLink by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.currentAccount?.user?.url }
-    val displayProfileLink = (accountType.isCustom) &&
-            (throwable is ApiException || throwable is SerializationException) &&
+    val isTransientApiError = throwable is ApiException &&
+        ((throwable.httpStatus ?: throwable.code) in setOf(408, 429, 500, 502, 503, 504))
+    val displayProfileLink = (accountType.isCustom || accountType == AccountType.PLEROMA) &&
+            ((throwable is ApiException && !isTransientApiError) || throwable is SerializationException) &&
             profileLink != null
 
     val errorText = if (displayProfileLink) {
@@ -988,9 +998,13 @@ fun ListLoadError(
             IconButton(
                 shapes = IconButtonDefaults.shapes(),
                 onClick = {
-                    val url = profileLink!!.toHttpUrl()
-                    val topPrivateDomain = url.topPrivateDomain()
-                    PlatformStuff.openInBrowser(url.scheme + "://" + topPrivateDomain)
+                    if (accountType == AccountType.PLEROMA) {
+                        PlatformStuff.openInBrowser(profileLink!!)
+                    } else {
+                        val url = profileLink!!.toHttpUrl()
+                        val topPrivateDomain = url.topPrivateDomain()
+                        PlatformStuff.openInBrowser(url.scheme + "://" + topPrivateDomain)
+                    }
                 },
             ) {
                 Icon(
@@ -1013,32 +1027,43 @@ fun ListLoadError(
 }
 
 @Composable
-fun YesNoDropdown(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    onYes: () -> Unit,
-    onNo: () -> Unit,
+fun ListLoadReauthNeeded(
+    throwable: Throwable,
+    doNavigate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    PanoDropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismissRequest,
+    val errorText = remember(throwable) { throwable.redactedMessage }
+
+    Row(
         modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        item(
-            text = { Text(stringResource(Res.string.yes)) },
-            onClick = {
-                onYes()
-                onDismissRequest()
-            },
+        Icon(
+            imageVector = Icons.Error,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
         )
-        item(
-            text = { Text(stringResource(Res.string.no)) },
-            onClick = {
-                onNo()
-                onDismissRequest()
-            },
+        Text(
+            text = errorText,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 16.dp)
         )
+
+        TextButton(
+            shapes = ButtonDefaults.shapes(),
+            onClick = doNavigate,
+        ) {
+            Text(
+                text = stringResource(Res.string.pref_login),
+            )
+        }
     }
 }
 
@@ -1203,6 +1228,7 @@ fun accountTypeStringRes(accountType: AccountType): Pair<StringResource, StringR
 
         AccountType.PLEROMA -> Res.string.pleroma
         AccountType.FILE -> Res.string.scrobble_to_file
+        AccountType.TEALFM -> Res.string.tealfm
     }
 
     val formatRes = when (accountType) {
@@ -1220,7 +1246,7 @@ fun accountTypeStringRes(accountType: AccountType): Pair<StringResource, StringR
 
 @Composable
 fun accountTypeLabel(accountType: AccountType): String {
-    val (strRes, formatRes) = accountTypeStringRes(accountType)
+    val [strRes, formatRes] = accountTypeStringRes(accountType)
     return if (formatRes == null)
         stringResource(strRes)
     else {
@@ -1286,7 +1312,7 @@ fun ListItemDefaults.myBigImageShapes() = ListItemDefaults.shapes(
 val MenuDefaults.myGroupStandardContainerColor: Color
     @Composable
     get() =
-        MenuDefaults.groupStandardContainerColor.makeOpaque()
+        MenuDefaults.groupStandardContainerColor
 
 @Composable
 fun OutlinedToggleButtonDefaults.myColors() =
@@ -1295,8 +1321,6 @@ fun OutlinedToggleButtonDefaults.myColors() =
         checkedContainerColor = FilledTonalToggleButtonDefaults.colors().checkedContainerColor,
         checkedContentColor = FilledTonalToggleButtonDefaults.colors().checkedContentColor,
     )
-
-fun Color.makeOpaque() = if (alpha < 1f) copy(alpha = 1f) else this
 
 @Composable
 expect fun ApplyWindowBlur(behind: Int, bg: Int)

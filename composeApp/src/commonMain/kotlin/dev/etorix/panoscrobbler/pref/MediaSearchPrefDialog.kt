@@ -87,7 +87,7 @@ fun MediaSearchPrefDialog(modifier: Modifier = Modifier) {
 
         val textToUrls = listOfNotNull(
             if (!PlatformStuff.isDesktop)
-                stringResource(Res.string.search_in_media_player) to null
+                stringResource(Res.string.search_in_media_player) to ""
             else
                 null,
             stringResource(Res.string.spotify) to Stuff.SPOTIFY_SEARCH_URL,
@@ -105,14 +105,14 @@ fun MediaSearchPrefDialog(modifier: Modifier = Modifier) {
                 .width(IntrinsicSize.Max)
                 .verticalScroll(rememberScrollState())
         ) {
-            textToUrls.forEach { (text, url) ->
+            textToUrls.forEach { [text, url] ->
                 ListItem(
-                    selected = searchUrlTemplateText.text.toString() == url.orEmpty(),
-                    onClick = { searchUrlTemplateText.setTextAndPlaceCursorAtEnd(url ?: "") },
+                    selected = searchUrlTemplateText.text.toString() == url,
+                    onClick = { searchUrlTemplateText.setTextAndPlaceCursorAtEnd(url) },
                     colors = ListItemDefaults.myCheckableItemColors(),
                     leadingContent = {
                         RadioButton(
-                            selected = searchUrlTemplateText.text.toString() == url.orEmpty(),
+                            selected = searchUrlTemplateText.text.toString() == url,
                             onClick = null,
                         )
                     },

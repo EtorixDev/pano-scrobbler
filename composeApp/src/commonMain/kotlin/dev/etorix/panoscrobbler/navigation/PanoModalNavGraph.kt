@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.result.LocalResultEventBus
 import dev.etorix.panoscrobbler.api.AccountType
+import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainzMbidResolver
 import dev.etorix.panoscrobbler.charts.ChartsLegendDialog
 import dev.etorix.panoscrobbler.charts.CollageGeneratorDialog
 import dev.etorix.panoscrobbler.charts.DateDialog
@@ -28,7 +29,6 @@ import dev.etorix.panoscrobbler.pref.ProxyPrefDialog
 import dev.etorix.panoscrobbler.ui.navModal
 import dev.etorix.panoscrobbler.ui.verticalOverscanPadding
 import dev.etorix.panoscrobbler.updates.ChangelogDialog
-import dev.etorix.panoscrobbler.updates.UpdateAvailableDialog
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.edit
@@ -49,13 +49,6 @@ fun EntryProviderScope<PanoRoute>.panoModalNavGraph(
 
     modalEntry<PanoRoute.Modal.ChartsLegend> {
         ChartsLegendDialog(
-            modifier = Modifier.navModal()
-        )
-    }
-
-    modalEntry<PanoRoute.Modal.UpdateAvailable> { route ->
-        UpdateAvailableDialog(
-            updateAction = route.updateAction,
             modifier = Modifier.navModal()
         )
     }
@@ -155,7 +148,7 @@ fun EntryProviderScope<PanoRoute>.panoModalNavGraph(
             ),
             origScrobbleData = route.origScrobbleData,
             originalTrack = route.origTrack,
-            msid = route.msid,
+            msid = route.scrobbleData.extraTags[ListenBrainzMbidResolver.RECORDING_MSID],
             hash = route.hash,
             key = route.key,
             onDone = {

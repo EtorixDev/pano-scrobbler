@@ -21,7 +21,11 @@ An upstream release that has not been merged does not require a version bump.
 - Public preference export/import, including fork values and legacy defaults.
 - Edited track metadata preservation and removal of obsolete album metadata.
 - Metadata tag preservation across repeats, queued submissions, and the version
-  22 to 23 database migration.
+  22 to 23 and 23 to 24 database migrations.
+- Incremental pending-scrobble persistence across batch, per-play, and rating
+  retries, plus permanent Teal.fm error handling.
+- File scrobbler CSV migration, locked buffered appends, and feedback timestamps.
+- Live artwork refresh on visible tiles when switching metadata providers.
 - Canonical track-progress timestamps and successful immediate edits across
   presence updates, resume, seek, and repeat. Delayed edits leave later playback
   occurrences and their queued submissions intact. Duration corrections retain

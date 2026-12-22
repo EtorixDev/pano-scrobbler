@@ -15,7 +15,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
@@ -57,6 +56,7 @@ import dev.etorix.panoscrobbler.navigation.PanoRoute
 import dev.etorix.panoscrobbler.pref.AppItem
 import dev.etorix.panoscrobbler.pref.AppListSaveType
 import dev.etorix.panoscrobbler.ui.AppIcon
+import dev.etorix.panoscrobbler.ui.ButtonWithIcon
 import dev.etorix.panoscrobbler.ui.DraggableItem
 import dev.etorix.panoscrobbler.ui.EmptyTextWithImportButtonOnTv
 import dev.etorix.panoscrobbler.ui.LabeledCheckbox
@@ -72,8 +72,8 @@ import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff
 import dev.etorix.panoscrobbler.utils.Stuff.collectAsStateWithInitialValue
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.charts_custom
@@ -87,8 +87,8 @@ import pano_scrobbler.composeapp.generated.resources.enable
 import pano_scrobbler.composeapp.generated.resources.item_options
 import pano_scrobbler.composeapp.generated.resources.move_down
 import pano_scrobbler.composeapp.generated.resources.move_up
+import pano_scrobbler.composeapp.generated.resources.num_apps
 import pano_scrobbler.composeapp.generated.resources.regex_rules
-import pano_scrobbler.composeapp.generated.resources.settings
 import pano_scrobbler.composeapp.generated.resources.upto_n
 
 @Composable
@@ -101,88 +101,53 @@ fun RegexEditsScreen(
     var regexEditsReordered by remember { mutableStateOf(regexEdits) }
     val idxToSerialNumbers by remember(regexEditsReordered) {
         var n = 1
-        mutableStateOf(regexEdits.map { if (it.enabled) n++ else null })
+        mutableStateOf(regexEditsReordered.map { if (it.enabled) n++ else null })
     }
 
-    val presetsWithState by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
-        val presetsEnabled = it.regexPresets
+    val presetsWithNumber by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { p ->
+        val presetsEnabled = p.regexPresets
 
         RegexPresets.filteredPresets.map {
-            it to (it.name in presetsEnabled)
+            val number = when (it.name) {
+                in presetsEnabled if it in RegexPresets.hasSettings ->
+                    (p.getRegexPresetApps(it) intersect p.allowedPackages).size +
+                            (RegexPresets.hostnameForPreset(it)?.let { 1 } ?: 0)
+
+                in presetsEnabled -> 1
+                else -> 0
+            }
+
+            it to number
         }
     }
-
-    LaunchedEffect(regexEdits) {
-        regexEditsReordered = regexEdits
-    }
-
-    RegexEditsList(
-        regexEdits = regexEditsReordered,
-        idxToSerialNumbers = idxToSerialNumbers,
-        presetsWithState = presetsWithState,
-        onItemClick = {
-            onNavigate(PanoRoute.RegexEditsAdd(it))
-        },
-        onMoveItem = { fromIndex, toIndex ->
-            if (fromIndex == toIndex) return@RegexEditsList
-            if (fromIndex < 0 || toIndex < 0) return@RegexEditsList
-            if (fromIndex >= regexEditsReordered.size || toIndex >= regexEditsReordered.size) return@RegexEditsList
-
-            regexEditsReordered = regexEditsReordered.toMutableList()
-                .apply { add(toIndex, removeAt(fromIndex)) }
-        },
-        onDragEnd = {
-            regexEditsReordered.mapIndexed { index, regex ->
-                regex.copy(order = index)
-            }.let { viewModel.upsertAll(it) }
-        },
-        onItemDelete = {
-            viewModel.delete(it)
-        },
-        onItemToggle = { regexEdit, isEnabled ->
-            viewModel.upsertAll(
-                listOf(regexEdit.copy(enabled = isEnabled))
-            )
-        },
-        onPresetToggled = viewModel::updatePreset,
-        onNavigate = onNavigate,
-        onImport = {
-            onNavigate(PanoRoute.Import)
-        },
-        modifier = modifier
-    )
-}
-
-
-@Composable
-private fun RegexEditsList(
-    presetsWithState: List<Pair<RegexPreset, Boolean>>,
-    regexEdits: List<RegexEdit>,
-    idxToSerialNumbers: List<Int?>,
-    onItemClick: (RegexEdit) -> Unit,
-    onItemDelete: (RegexEdit) -> Unit,
-    onItemToggle: (RegexEdit, Boolean) -> Unit,
-    onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit,
-    onDragEnd: () -> Unit,
-    onPresetToggled: (RegexPreset, Boolean) -> Unit,
-    onNavigate: (PanoRoute) -> Unit,
-    onImport: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
     val maxPatterns = Stuff.MAX_PATTERNS_HIGH
     val scope = rememberCoroutineScope()
     val nonRegexItemsCount = RegexPresets.filteredPresets.size +
             1 + 1 // presets_header, custom_header
 
     val listState = rememberLazyListState()
-    val dragDropState =
-        rememberDragDropState(
-            listState,
-            onDragEnd = onDragEnd
-        ) { fromIndex, toIndex ->
-            onMoveItem(fromIndex - nonRegexItemsCount, toIndex - nonRegexItemsCount)
+    val onDragEnd = {
+        regexEditsReordered.mapIndexed { index, regex ->
+            regex.copy(order = index)
+        }.let { viewModel.upsertAll(it) }
+    }
+    val onMoveItem: (Int, Int) -> Unit = { fromIndex, toIndex ->
+        if (!(fromIndex == toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= regexEditsReordered.size || toIndex >= regexEditsReordered.size)) {
+            regexEditsReordered = regexEditsReordered.toMutableList()
+                .apply { add(toIndex, removeAt(fromIndex)) }
         }
+    }
 
+    val dragDropState = rememberDragDropState(
+        listState,
+        onDragEnd = onDragEnd
+    ) { fromIndex, toIndex ->
+        onMoveItem(fromIndex - nonRegexItemsCount, toIndex - nonRegexItemsCount)
+    }
+
+    LaunchedEffect(regexEdits) {
+        regexEditsReordered = regexEdits
+    }
 
     PanoLazyColumn(
         state = listState,
@@ -200,25 +165,24 @@ private fun RegexEditsList(
             )
         }
 
-        items(presetsWithState, key = { it.first }) { (preset, checked) ->
+        items(presetsWithNumber, key = { it.first }) { [preset, number] ->
             PresetItem(
                 preset = preset,
-                isChecked = checked,
+                number = number,
                 onToggle = { isChecked ->
-                    onPresetToggled(preset, isChecked)
+                    viewModel.updatePreset(preset, isChecked)
                 },
                 onNavigateSettings = if (preset in RegexPresets.hasSettings) {
                     {
                         scope.launch {
-                            val preSelectedPackages = PlatformStuff.mainPrefs.data.map {
-                                it.getRegexPresetApps(preset)
-                            }.first()
+                            val p = PlatformStuff.mainPrefs.data.first()
 
                             onNavigate(
                                 PanoRoute.AppList(
                                     isSingleSelect = false,
                                     saveType = AppListSaveType.RegexPresetApps(preset),
-                                    preSelectedPackages = preSelectedPackages.toList()
+                                    preSelectedPackages = (p.getRegexPresetApps(preset) intersect p.allowedPackages).toList(),
+                                    packagesOverride = p.allowedPackages.toList()
                                 )
                             )
                         }
@@ -249,7 +213,7 @@ private fun RegexEditsList(
                     style = MaterialTheme.typography.titleLarge,
                 )
 
-                val maxPatternsText = if (regexEdits.size >= maxPatterns)
+                val maxPatternsText = if (regexEditsReordered.size >= maxPatterns)
                     stringResource(Res.string.edit_max_patterns, maxPatterns)
                 else
                     stringResource(Res.string.upto_n, maxPatterns)
@@ -276,32 +240,41 @@ private fun RegexEditsList(
             }
         }
 
-        if (regexEdits.isEmpty()) {
+        if (regexEditsReordered.isEmpty()) {
             item(key = "no_custom_regexes") {
                 EmptyTextWithImportButtonOnTv(
                     visible = true,
                     text = stringResource(Res.string.regex_rules) + ": " + 0,
-                    onButtonClick = onImport,
+                    onButtonClick = {
+                        onNavigate(PanoRoute.Import)
+                    },
                     modifier = Modifier
                         .padding(24.dp)
                 )
             }
         }
 
-        itemsIndexed(regexEdits, key = { _, item -> item._id }) { index, item ->
+        itemsIndexed(regexEditsReordered, key = { _, item -> item._id }) { index, item ->
             DraggableItem(dragDropState, index + nonRegexItemsCount) { dragHandleModifier ->
                 RegexEditItem(
                     regexEdit = item,
+                    index = index,
                     serialNumber = idxToSerialNumbers.getOrNull(index),
-                    onItemClick = onItemClick,
-                    canMoveUp = (index + nonRegexItemsCount) > 0,
-                    canMoveDown = index < regexEdits.size - 1,
-                    onKeypressMoveItem = { f, t ->
-                        onMoveItem(f, t)
+                    onItemClick = {
+                        onNavigate(PanoRoute.RegexEditsAdd(it))
+                    },
+                    canMoveUp = index > 0,
+                    canMoveDown = index < regexEditsReordered.size - 1,
+                    onKeypressMoveItem = { from, to ->
+                        onMoveItem(from, to)
                         onDragEnd()
                     },
-                    onItemDelete = onItemDelete,
-                    onItemToggle = onItemToggle,
+                    onItemDelete = { viewModel.delete(it) },
+                    onItemToggle = { regexEdit, isEnabled ->
+                        viewModel.upsertAll(
+                            listOf(regexEdit.copy(enabled = isEnabled))
+                        )
+                    },
                     dragHandleModifier = dragHandleModifier
                 )
             }
@@ -312,33 +285,38 @@ private fun RegexEditsList(
 @Composable
 private fun PresetItem(
     preset: RegexPreset,
-    isChecked: Boolean,
+    number: Int,
     onToggle: (Boolean) -> Unit,
     onNavigateSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier,
     ) {
         LabeledCheckbox(
-            checked = isChecked,
-            onCheckedChange = onToggle,
+            checked = number > 0,
+            onCheckedChange = {
+                onToggle(it)
+                if (it && onNavigateSettings != null)
+                    onNavigateSettings()
+            },
             text = RegexPresets.getString(preset),
             modifier = Modifier.weight(1f)
         )
 
         if (onNavigateSettings != null) {
-            OutlinedIconButton(
-                shapes = IconButtonDefaults.shapes(),
-                border = ButtonDefaults.outlinedButtonBorder(true),
-                onClick = onNavigateSettings
-            ) {
-                Icon(
-                    imageVector = Icons.Settings,
-                    contentDescription = stringResource(Res.string.settings),
-                )
-            }
+            ButtonWithIcon(
+                icon = Icons.Settings,
+                enabled = number > 0,
+                onClick = onNavigateSettings,
+                text = pluralStringResource(
+                    Res.plurals.num_apps,
+                    number,
+                    number
+                ),
+            )
         }
     }
 }
@@ -346,6 +324,7 @@ private fun PresetItem(
 @Composable
 private fun RegexEditItem(
     regexEdit: RegexEdit,
+    index: Int,
     serialNumber: Int?,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
@@ -386,7 +365,7 @@ private fun RegexEditItem(
                     SplitButtonDefaults.OutlinedLeadingButton(
                         enabled = canMoveUp,
                         onClick = {
-                            onKeypressMoveItem(regexEdit.order, regexEdit.order - 1)
+                            onKeypressMoveItem(index, index - 1)
                         }
                     ) {
                         Icon(
@@ -399,7 +378,7 @@ private fun RegexEditItem(
                     SplitButtonDefaults.OutlinedTrailingButton(
                         enabled = canMoveDown,
                         onCheckedChange = {
-                            onKeypressMoveItem(regexEdit.order, regexEdit.order + 1)
+                            onKeypressMoveItem(index, index + 1)
                         },
                         checked = false,
                     ) {

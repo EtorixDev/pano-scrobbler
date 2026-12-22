@@ -5,6 +5,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,6 +31,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.interactiveScrollbar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -63,6 +65,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.paging.compose.collectAsLazyPagingItems
 import dev.etorix.panoscrobbler.BuildKonfig
 import dev.etorix.panoscrobbler.api.AccountType
+import dev.etorix.panoscrobbler.api.MetadataLookupEntity
 import dev.etorix.panoscrobbler.api.UserCached
 import dev.etorix.panoscrobbler.api.lastfm.Album
 import dev.etorix.panoscrobbler.api.lastfm.Artist
@@ -83,11 +86,9 @@ import dev.etorix.panoscrobbler.icons.Tag
 import dev.etorix.panoscrobbler.navigation.PanoRoute
 import dev.etorix.panoscrobbler.ui.EntriesRow
 import dev.etorix.panoscrobbler.ui.HeaderItemWithAction
-import dev.etorix.panoscrobbler.ui.OptionalHorizontalScrollbar
 import dev.etorix.panoscrobbler.ui.PanoDropdownMenu
 import dev.etorix.panoscrobbler.ui.SimpleHeaderItem
 import dev.etorix.panoscrobbler.ui.TextWithIcon
-import dev.etorix.panoscrobbler.ui.YesNoDropdown
 import dev.etorix.panoscrobbler.ui.backgroundForShimmer
 import dev.etorix.panoscrobbler.ui.getMusicEntryPlaceholderItem
 import dev.etorix.panoscrobbler.ui.panoContentPadding
@@ -118,6 +119,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.albums
+import pano_scrobbler.composeapp.generated.resources.alt_metadata_source
 import pano_scrobbler.composeapp.generated.resources.artists
 import pano_scrobbler.composeapp.generated.resources.based_on
 import pano_scrobbler.composeapp.generated.resources.charts
@@ -125,6 +127,7 @@ import pano_scrobbler.composeapp.generated.resources.charts_custom
 import pano_scrobbler.composeapp.generated.resources.charts_no_data
 import pano_scrobbler.composeapp.generated.resources.create_collage
 import pano_scrobbler.composeapp.generated.resources.days
+import pano_scrobbler.composeapp.generated.resources.deezer
 import pano_scrobbler.composeapp.generated.resources.external_metadata
 import pano_scrobbler.composeapp.generated.resources.hidden_tags
 import pano_scrobbler.composeapp.generated.resources.is_turned_off
@@ -133,15 +136,17 @@ import pano_scrobbler.composeapp.generated.resources.lastfm
 import pano_scrobbler.composeapp.generated.resources.listening_activity
 import pano_scrobbler.composeapp.generated.resources.months
 import pano_scrobbler.composeapp.generated.resources.not_enough_data
+import pano_scrobbler.composeapp.generated.resources.nothing
 import pano_scrobbler.composeapp.generated.resources.num_albums
 import pano_scrobbler.composeapp.generated.resources.num_artists
 import pano_scrobbler.composeapp.generated.resources.num_scrobbles_noti
 import pano_scrobbler.composeapp.generated.resources.num_tracks
-import pano_scrobbler.composeapp.generated.resources.spotify_consent
+import pano_scrobbler.composeapp.generated.resources.spotify
 import pano_scrobbler.composeapp.generated.resources.tag_cloud
 import pano_scrobbler.composeapp.generated.resources.tracks
 import pano_scrobbler.composeapp.generated.resources.weeks
 import pano_scrobbler.composeapp.generated.resources.years
+import kotlin.math.roundToInt
 
 @Composable
 fun ChartsOverviewScreen(
@@ -167,10 +172,10 @@ fun ChartsOverviewScreen(
     val useLastfm by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
         it.lastfmApiAlways || it.currentAccountType == AccountType.LASTFM
     }
-    val spotifyConsentLearnt by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
-        it.spotifyConsentLearnt
+    val altMetadataLearnt by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
+        it.altMetadataLearnt
     }
-    var spotifyConsentLearntDropdownShown by remember { mutableStateOf(false) }
+    var altMetadataDropdownShown by remember { mutableStateOf(false) }
     var isTimePeriodContinuous by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -255,39 +260,70 @@ fun ChartsOverviewScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (BuildKonfig.SPOTIFY_API_AVAILABLE && !spotifyConsentLearnt) {
+        if (!altMetadataLearnt) {
             HeaderItemWithAction(
-                title = stringResource(Res.string.spotify_consent),
+                title = stringResource(Res.string.alt_metadata_source),
                 icon = Icons.QuestionMark,
                 trailingIconContentDescription = stringResource(Res.string.item_options),
                 onClick = {
-                    spotifyConsentLearntDropdownShown = true
+                    altMetadataDropdownShown = true
                 },
             )
 
             Box(
                 modifier = Modifier.align(Alignment.End)
             ) {
-                YesNoDropdown(
-                    expanded = spotifyConsentLearntDropdownShown,
+                PanoDropdownMenu(
+                    expanded = altMetadataDropdownShown,
                     onDismissRequest = {
-                        spotifyConsentLearntDropdownShown = false
-                    },
-                    onYes = {
-                        scope.launch {
-                            PlatformStuff.mainPrefs.updateData {
-                                it.copy(spotifyConsentLearnt = true, spotifyApi = BuildKonfig.SPOTIFY_API_AVAILABLE)
+                        altMetadataDropdownShown = false
+                    }
+                ) {
+                    item(
+                        text = { Text(stringResource(Res.string.deezer)) },
+                        onClick = {
+                            scope.launch {
+                                PlatformStuff.mainPrefs.updateData {
+                                    it.copy(
+                                        altMetadataSource = MetadataLookupEntity.Source.deezer.name,
+                                        altMetadataLearnt = true
+                                    )
+                                }
                             }
-                        }
-                    },
-                    onNo = {
-                        scope.launch {
-                            PlatformStuff.mainPrefs.updateData {
-                                it.copy(spotifyConsentLearnt = true, spotifyApi = false)
+                            altMetadataDropdownShown = false
+                        },
+                    )
+                    if (BuildKonfig.SPOTIFY_API_AVAILABLE) {
+                        item(
+                            text = { Text(stringResource(Res.string.spotify)) },
+                            onClick = {
+                                scope.launch {
+                                    PlatformStuff.mainPrefs.updateData {
+                                        it.copy(
+                                            altMetadataSource = MetadataLookupEntity.Source.spotify.name,
+                                            altMetadataLearnt = true
+                                        )
+                                    }
+                                }
+                                altMetadataDropdownShown = false
+                            },
+                        )
+                    }
+                    item(
+                        text = { Text(stringResource(Res.string.nothing)) },
+                        onClick = {
+                            scope.launch {
+                                PlatformStuff.mainPrefs.updateData {
+                                    it.copy(
+                                        altMetadataSource = null,
+                                        altMetadataLearnt = true
+                                    )
+                                }
                             }
-                        }
-                    },
-                )
+                            altMetadataDropdownShown = false
+                        },
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
@@ -644,6 +680,28 @@ private fun ListeningActivityContent(
     val density = LocalDensity.current
     val interactionSource = remember { MutableInteractionSource() }
 
+    val coroutineScope = rememberCoroutineScope()
+    val scrollIndicatorState = scrollState.scrollIndicatorState
+    val scrollToPositionFraction: suspend (Float) -> Unit = { positionFraction ->
+        if (scrollIndicatorState != null) {
+            val maxScrollOffset =
+                scrollIndicatorState.contentSize - scrollIndicatorState.viewportSize
+            val targetPx = (positionFraction * maxScrollOffset).roundToInt()
+            scrollState.scrollTo(targetPx)
+        }
+    }
+    val scrollbarModifier =
+        if (scrollIndicatorState != null) {
+            Modifier.interactiveScrollbar(
+                state = scrollIndicatorState,
+                orientation = Orientation.Horizontal,
+                onThumbDrag = { coroutineScope.launch { scrollToPositionFraction(it) } },
+                onTrackPress = { coroutineScope.launch { scrollToPositionFraction(it) } },
+            )
+        } else {
+            Modifier
+        }
+
     Column(
         modifier = modifier
     ) {
@@ -654,8 +712,9 @@ private fun ListeningActivityContent(
                 .height(240.dp)
                 .shimmerWindowBounds(isLoading)
                 .backgroundForShimmer(isLoading, shape = MaterialTheme.shapes.extraLarge)
-                .horizontalScroll(scrollState)
                 .clip(MaterialTheme.shapes.medium)
+                .then(scrollbarModifier)
+                .horizontalScroll(scrollState)
                 .indication(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current
@@ -702,7 +761,7 @@ private fun ListeningActivityContent(
                         val data = remember(xData, yData) {
                             xData
                                 .zip(yData)
-                                .map { (xd, yd) ->
+                                .map { [xd, yd] ->
                                     DefaultVerticalBarPlotEntry(
                                         xd,
                                         DefaultBarPosition(0, yd)
@@ -752,7 +811,6 @@ private fun ListeningActivityContent(
                 }
             }
         }
-        OptionalHorizontalScrollbar(scrollState)
     }
 }
 
@@ -780,7 +838,7 @@ private fun generateTagCloud(
 ): ImageBitmap {
     fun TextUnit.toPx() = (this.value * fontScale).toInt()
 
-    val wordFrequenciesFetched = weights.map { (tag, size) ->
+    val wordFrequenciesFetched = weights.map { [tag, size] ->
         WordFrequency(tag, size.toInt())
     }
 

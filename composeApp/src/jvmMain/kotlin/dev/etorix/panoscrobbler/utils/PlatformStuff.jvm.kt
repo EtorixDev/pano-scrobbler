@@ -16,6 +16,7 @@ import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.main.ScrobblerState
 import dev.etorix.panoscrobbler.pref.MainPrefs
 import dev.etorix.panoscrobbler.ui.PanoSnackbarVisuals
+import dev.etorix.panoscrobbler.ui.TouchDragHook
 import dev.etorix.panoscrobbler.utils.Stuff.stateInWithCache
 import io.ktor.http.encodeURLPath
 import kotlinx.coroutines.Dispatchers
@@ -51,14 +52,21 @@ actual object PlatformStuff {
 
     actual const val hasSystemLocaleStore = false
 
+    actual val touchMode get() = TouchDragHook.touchMode
+
     actual val supportsSpotifyRemote = DesktopStuff.IS_WINDOWS
+
+    actual val supportsMediaUserRating = DesktopStuff.IS_LINUX
+
+    actual val noUpdateCheck: Boolean
+        get() = DesktopStuff.noUpdateCheck || VariantStuff.githubApiUrl == null
 
     actual val appIdPlaceholder
         get() =
             if (DesktopStuff.os == DesktopStuff.Os.Linux)
-                "<MPRIS_ID>"
+                "<app_name> or <MPRIS_ID>"
             else
-                "<AUMID>"
+                "<app_name> or <AUMID>"
 
 
     actual val filesDir by lazy {

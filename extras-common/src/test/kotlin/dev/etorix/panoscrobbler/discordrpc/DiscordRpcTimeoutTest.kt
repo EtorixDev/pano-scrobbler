@@ -297,6 +297,39 @@ class DiscordRpcTimeoutTest {
         }
     }
 
+    @Test
+    fun switchingTargetPackageRetiresOldBindingAndResetsBackoff() = runBlocking {
+        Fixture(timeout = 10_000).use { fixture ->
+            val first = async { fixture.rpc.setActivity("first", "first frame", target = "com.discord") }
+            fixture.await { fixture.sessions.firstOrNull()?.sent?.isNotEmpty() == true }
+            val old = fixture.sessions.single()
+            assertEquals("com.discord", old.target)
+            old.events.acknowledge("first")
+            assertTrue(first.await())
+
+            // Switch package while connected; old binding is retired and new package connects immediately.
+            val switched = async { fixture.rpc.setActivity("second", "second frame", target = "com.aliucord") }
+            fixture.await { fixture.sessions.size == 2 && fixture.sessions.last().sent.isNotEmpty() }
+            val current = fixture.sessions.last()
+            assertEquals("com.aliucord", current.target)
+            assertEquals(listOf("unbind", "disconnect"), old.cleanup.toList())
+            current.events.acknowledge("second")
+            assertTrue(switched.await())
+
+            // Backoff on one package is reset when switching to another package.
+            fixture.bindFailure = DiscordRpcSession.Failure.NOT_INSTALLED
+            assertFalse(fixture.rpc.setActivity("missing", "missing frame", target = "com.missing"))
+            fixture.idle()
+            assertFalse(fixture.rpc.setActivity("gated", "gated frame", target = "com.missing"))
+
+            fixture.bindFailure = null
+            val recovered = async { fixture.rpc.setActivity("third", "third frame", target = "com.discord") }
+            fixture.await { fixture.sessions.last().target == "com.discord" && fixture.sessions.last().sent.isNotEmpty() }
+            fixture.sessions.last().events.acknowledge("third")
+            assertTrue(recovered.await())
+        }
+    }
+
     private class Fixture(timeout: Long = 100) : AutoCloseable {
         val now = AtomicLong()
         val sessions = CopyOnWriteArrayList<FakeSession>()
@@ -307,8 +340,8 @@ class DiscordRpcTimeoutTest {
         var bindFailure: DiscordRpcSession.Failure? = null
         val worker = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
         val rpc = DiscordRpcSession(
-            createBinding = { events ->
-                FakeSession(events, stallConnect, stallSend, stallDisconnect, readyOnConnect, bindFailure)
+            createBinding = { events, target ->
+                FakeSession(events, target, stallConnect, stallSend, stallDisconnect, readyOnConnect, bindFailure)
                     .also { sessions.add(it) }
             },
             elapsedRealtime = now::get,
@@ -335,6 +368,7 @@ class DiscordRpcTimeoutTest {
 
     private class FakeSession(
         val events: DiscordRpcSession.Events,
+        val target: String,
         stallConnect: Boolean,
         stallSend: Boolean,
         stallDisconnect: Boolean,

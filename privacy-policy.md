@@ -2,7 +2,7 @@
 
 #### Last updated
 
-2026, September 30 UTC
+2026, December 2 UTC
 
 ### Introduction
 
@@ -20,18 +20,27 @@ Privacy Policy.
 
 User-identifiable information such as usernames, session keys, and API tokens is stored locally on
 your device and used to log in to music tracking services you choose, such as Last.fm, Libre.fm,
-ListenBrainz, and self-hosted instances.
+ListenBrainz, Teal.fm, and decentralized or self-hosted instances. Pano Scrobbler ETD is not
+affiliated with any of these websites or services.
 
 ### Non-Personal Information Collected
 
 - The app sends non-personal information such as titles of music playing on the device and other
   music metadata, to the previously mentioned music tracking services of your choice, for its core
   functionality.
-- To fetch images of artists and albums, the name of the artist and album is sent to Spotify. This
-  is functionality disabled by default for fresh installations.
-- To fetch the missing metadata while scrobbling Deezer on Windows, the app uses the Deezer API.
-- If desktop update checks are enabled for this fork, the app requests release metadata from GitHub
-  for the `EtorixDev/pano-scrobbler` repository.
+- To fetch missing metadata of artists, albums, or tracks, the name of the artist, album, or track
+  is sent to Spotify or Deezer, based on your choice. This functionality is disabled by default.
+- To fetch the missing albums while scrobbling Deezer on Windows, the app uses the Deezer API.
+- If you have opted in for Discord Rich Presence functionality (disabled by default), the metadata
+  of the music playing is sent to the native Discord app (if installed) via inter-process
+  communication to show a "Rich Presence" on your profile. You can customize, omit, or reformat the
+  data used for Rich Presence. No Discord user data is queried or processed for this. If you
+  optionally enable Zipline cover uploads and configure your own Zipline HTTPS endpoint and API
+  token, encoded album cover images are uploaded to that instance with a requested 1-hour expiry
+  (`x-zipline-deletes-at: 1h`) so Discord can display the artwork. More details at
+  https://docs.discord.com/developers/platform/rich-presence
+- If update checks are enabled for this fork, the app requests release metadata from GitHub for the
+  `EtorixDev/pano-scrobbler` repository.
 
 ### Third Party Services
 
@@ -44,6 +53,8 @@ Link to privacy policies of third party service providers used by the app
 - [Libre.fm](https://libre.fm/privacy)
 - [ListenBrainz](https://metabrainz.org/privacy)
 - [Spotify](https://www.spotify.com/legal/privacy-policy)
+- [Deezer](https://www.deezer.com/legal/personal-datas)
+- [Discord](https://discord.com/privacy)
 - [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
 
 ### Log Data
@@ -63,11 +74,18 @@ device's internal memory.
 This app uses a webview for logging in to Last.fm. This 3rd party website may use cookies to keep
 track of logged-in sessions and to improve their services.
 
+On Linux, the app uses an ephemeral webview session. On Android, it requests cookie removal and
+destroys the webview when the login screen closes. On Windows, WebView2 stores profile data in the
+app's local webview directory and the app requests clearing of browsing data (including cookies,
+localStorage, and cache) when the login screen closes through the app or the app exits; closing the
+native WebView2 window directly with its window close button skips that request.
+
 ### Notification Read, Reply and Control (Android Permission)
 
 The permission is used to read music metadata and playing state from other apps using the
-MediaSessionManager API. The app does not access or parse actual notification texts except from
-these apps, if they have been enabled for scrobbling by the user:
+[MediaSessionManager](https://developer.android.com/reference/android/media/session/MediaSessionManager)
+API. The app does not access or parse actual notification texts except from the apps mentioned
+below, if they have been enabled for scrobbling by you:
 
 - Shazam
 - Ambient Music Mod

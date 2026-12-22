@@ -19,7 +19,6 @@ import dev.etorix.panoscrobbler.api.cache.CacheStrategy
 import dev.etorix.panoscrobbler.api.lastfm.Album
 import dev.etorix.panoscrobbler.api.lastfm.ApiException
 import dev.etorix.panoscrobbler.api.lastfm.Artist
-import dev.etorix.panoscrobbler.api.lastfm.ImagesUrls
 import dev.etorix.panoscrobbler.api.lastfm.MusicEntry
 import dev.etorix.panoscrobbler.api.lastfm.PageAttr
 import dev.etorix.panoscrobbler.api.lastfm.PageEntries
@@ -80,14 +79,6 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
         )
     }
 
-    private fun extractMbids(raw: String?): List<String>? =
-        if (raw.isNullOrEmpty()) null
-        else MBID_REGEX.findAll(raw)
-            .map { it.value }
-            .distinct()
-            .toList()
-            .ifEmpty { null }
-
     private fun appIdToName(appId: String?): String? =
         if (appId == null || !VariantStuff.isNonPlay)
             null
@@ -114,13 +105,13 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
                         track_name = scrobbleData.track,
                         additional_info = ListenBrainzAdditionalInfo(
                             duration_ms = scrobbleData.safeDuration(),
-                            recording_mbid = scrobbleData.extraTags[MUSICBRAINZ_TRACKID],
-                            release_mbid = scrobbleData.extraTags[MUSICBRAINZ_ALBUMID],
+                            recording_mbid = scrobbleData.extraTags[ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID],
+                            release_mbid = scrobbleData.extraTags[ListenBrainzMbidResolver.MUSICBRAINZ_ALBUMID],
                             // is multi-value
-                            artist_mbids = extractMbids(scrobbleData.extraTags[MUSICBRAINZ_ARTISTID]),
-                            release_group_mbid = scrobbleData.extraTags[MUSICBRAINZ_RELEASEGROUPID],
-                            track_mbid = scrobbleData.extraTags[MUSICBRAINZ_RELEASETRACKID],
-                            isrc = scrobbleData.extraTags[ISRC],
+                            artist_mbids = ListenBrainzMbidResolver.extractMbids(scrobbleData.extraTags[ListenBrainzMbidResolver.MUSICBRAINZ_ARTISTID]),
+                            release_group_mbid = scrobbleData.extraTags[ListenBrainzMbidResolver.MUSICBRAINZ_RELEASEGROUPID],
+                            track_mbid = scrobbleData.extraTags[ListenBrainzMbidResolver.MUSICBRAINZ_RELEASETRACKID],
+                            isrc = scrobbleData.extraTags[ListenBrainzMbidResolver.ISRC],
                             media_player = appIdToName(scrobbleData.appId),
                             submission_client = BuildKonfig.APP_NAME,
                             submission_client_version = BuildKonfig.VER_NAME,
@@ -153,48 +144,20 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
     override suspend fun scrobble(scrobbleDatas: List<ScrobbleData>) =
         submitListens(scrobbleDatas, ListenBrainzListenType.import)
 
-    private suspend fun lookupMbid(track: Track): Result<ListenBrainzMbidLookup> {
-        return client.getResult<ListenBrainzMbidLookup>("metadata/lookup") {
-            parameter("artist_name", track.artist.name)
-            parameter("recording_name", track.name)
-            parameter("release_name", track.album?.name)
-            commonReq()
-        }
-//        200 OK – lookup succeeded, does not indicate whether a match was found or not
-    }
+    override suspend fun loveOrUnlove(scrobbleData: ScrobbleData, love: Boolean) =
+        feedback(scrobbleData, if (love) 1 else 0)
 
-    private fun createImageUrls(releaseMbid: String?): ImagesUrls? {
-        return if (releaseMbid != null) ImagesUrls(
-            "https://coverartarchive.org/release/$releaseMbid/front-250",
-            "https://coverartarchive.org/release/$releaseMbid/front-500",
-        )
-        else
-            null
-    }
-
-    override suspend fun loveOrUnlove(track: Track, love: Boolean) =
-        feedback(track, if (love) 1 else 0)
-
-    suspend fun hate(track: Track) = feedback(track, -1)
+    suspend fun hate(scrobbleData: ScrobbleData) = feedback(scrobbleData, -1)
 
     private suspend fun feedback(
-        track: Track,
+        scrobbleData: ScrobbleData,
         @IntRange(-1, 1) score: Int,
     ): Result<ScrobbleResult> {
-        val mbid = track.mbid
-        var msid = track.msid?.takeIf { track.mbid == null }
+        val mbid = scrobbleData.extraTags[ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID]
+        var msid = scrobbleData.extraTags[ListenBrainzMbidResolver.RECORDING_MSID]
 
         // send a temporary now playing for official listenbrainz servers
         if (mbid == null && msid == null && userAccount.apiRoot == Stuff.LISTENBRAINZ_API_ROOT) {
-            val scrobbleData = ScrobbleData(
-                artist = track.artist.name,
-                track = track.name,
-                album = track.album?.name,
-                albumArtist = track.album?.artist?.name,
-                timestamp = 0L,
-                duration = track.duration,
-                appId = null
-            )
             updateNowPlaying(scrobbleData)
                 .onSuccess {
                     msid = it.msid
@@ -242,7 +205,7 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
                     name = it.track_metadata.release_name,
                     mbid = it.track_metadata.mbid_mapping?.release_mbid,
                     artist = artist,
-                    image = createImageUrls(it.track_metadata.mbid_mapping?.release_mbid),
+                    image = ListenBrainzMbidResolver.createImageUrls(it.track_metadata.mbid_mapping?.release_mbid),
                 )
             else
                 null
@@ -567,7 +530,7 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
                     name = it.track_metadata.release_name,
                     mbid = it.track_metadata.mbid_mapping?.release_mbid,
                     artist = artist!!,
-                    image = createImageUrls(it.track_metadata.mbid_mapping?.release_mbid),
+                    image = ListenBrainzMbidResolver.createImageUrls(it.track_metadata.mbid_mapping?.release_mbid),
                 )
             else
                 null
@@ -674,7 +637,7 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
                         mbid = it.release_mbid,
                         playcount = it.listen_count.toLong(),
                         userplaycount = it.listen_count,
-                        image = createImageUrls(it.release_mbid),
+                        image = ListenBrainzMbidResolver.createImageUrls(it.release_mbid),
                     )
                 }
 
@@ -689,7 +652,7 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
                             name = albumName,
                             artist = artist,
                             mbid = it.release_mbid,
-                            image = createImageUrls(it.release_mbid),
+                            image = ListenBrainzMbidResolver.createImageUrls(it.release_mbid),
                         )
                     }
 
@@ -876,34 +839,5 @@ class ListenBrainz(userAccount: UserAccountSerializable) : Scrobblable(userAccou
             return profileUrl
         }
 
-        // MBIDs are UUIDs: 8-4-4-4-12 hex, lookarounds stop matching inside a longer hex run, but still allow any non-hex delimiter
-        private val MBID_REGEX = Regex(
-            "(?<![0-9a-fA-F])" +
-                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" +
-                    "(?![0-9a-fA-F])"
-        )
-
-//        https://github.com/OxygenCobalt/Auxio/issues/1268#issuecomment-6152376651
-
-        const val MUSICBRAINZ_TRACKID = "org.musicbrainz.MUSICBRAINZ_TRACKID"
-        const val MUSICBRAINZ_RELEASETRACKID = "org.musicbrainz.MUSICBRAINZ_RELEASETRACKID"
-        const val MUSICBRAINZ_ALBUMID = "org.musicbrainz.MUSICBRAINZ_ALBUMID"
-        const val MUSICBRAINZ_ALBUMARTISTID = "org.musicbrainz.MUSICBRAINZ_ALBUMARTISTID"
-        const val MUSICBRAINZ_ARTISTID = "org.musicbrainz.MUSICBRAINZ_ARTISTID"
-        const val MUSICBRAINZ_RELEASEGROUPID = "org.musicbrainz.MUSICBRAINZ_RELEASEGROUPID"
-        const val ACOUSTID_ID = "org.musicbrainz.ACOUSTID_ID"
-        const val ISRC = "org.musicbrainz.ISRC"
-        const val BARCODE = "org.musicbrainz.BARCODE"
-        const val CATALOGNUMBER = "org.musicbrainz.CATALOGNUMBER"
-
-        val MUSICBRAINZ_KEY_SET = setOf(
-            MUSICBRAINZ_TRACKID,
-            MUSICBRAINZ_RELEASETRACKID,
-            MUSICBRAINZ_ALBUMID,
-            MUSICBRAINZ_ALBUMARTISTID,
-            MUSICBRAINZ_ARTISTID,
-            MUSICBRAINZ_RELEASEGROUPID,
-            ISRC,
-        )
     }
 }

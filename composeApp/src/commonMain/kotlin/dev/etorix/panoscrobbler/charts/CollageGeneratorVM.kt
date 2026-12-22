@@ -58,7 +58,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
@@ -291,7 +290,9 @@ class CollageGeneratorVM : ViewModel() {
         val canvas = Canvas(bitmap)
         val drawScope = CanvasDrawScope()
         val entriesPlaced = mutableListOf<MusicEntry>()
-        val accountType = PlatformStuff.mainPrefs.data.map { it.currentAccountType }.first()
+        val prefs = PlatformStuff.mainPrefs.data.first()
+        val accountType = prefs.currentAccountType
+        val altMetadataSource = prefs.altMetadataSourceP
 
         drawScope.draw(
             density = Density(1f),
@@ -308,7 +309,8 @@ class CollageGeneratorVM : ViewModel() {
                         MusicEntryImageReq(
                             entry,
                             fetchAlbumInfoIfMissing = (entry is Album && entry.image == null) || (entry is Track && entry.album == null),
-                            accountType = accountType
+                            accountType = accountType,
+                            altMetadataSource = altMetadataSource,
                         )
                     )
 
@@ -678,7 +680,7 @@ class CollageGeneratorVM : ViewModel() {
             Res.string.top_albums to musicEntriesAll[1],
             Res.string.top_tracks to musicEntriesAll[2],
         )
-        resultsMap.forEach { (titleRes, musicEntries) ->
+        resultsMap.forEach { [titleRes, musicEntries] ->
 
             val title = getString(titleRes)
             val text = musicEntries.joinToString { it.name }

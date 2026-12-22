@@ -1,6 +1,12 @@
 package dev.etorix.panoscrobbler
 
+import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
+import dev.etorix.panoscrobbler.edits.RegexPreset
+import dev.etorix.panoscrobbler.edits.RegexPresets
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 
 class RegexTest {
@@ -109,5 +115,71 @@ class RegexTest {
             e.printStackTrace()
             null
         }
+    }
+
+    @Test
+    fun nullHostnameDoesNotMatchNullPresetHostname() {
+        val albumlessTrack = ScrobbleData(
+            artist = "Radio Station",
+            track = "Plain Title Without Separator",
+            album = null,
+            timestamp = 1_700_000_000_000L,
+            albumArtist = null,
+            duration = 180_000L,
+            appId = "com.example.radio",
+        )
+        val nonAppleSingle = albumlessTrack.copy(
+            track = "Song",
+            album = "My Song - Single",
+        )
+
+        assertNull(
+            RegexPresets.applyPreset(
+                scrobbleData = albumlessTrack,
+                normalizedUrlHost = null,
+                regexPreset = RegexPreset.parse_title,
+                regexPresetsApps = emptySet(),
+                hostnameForPreset = { null },
+            )
+        )
+        assertNull(
+            RegexPresets.applyPreset(
+                scrobbleData = albumlessTrack.copy(track = "Artist - Track"),
+                normalizedUrlHost = null,
+                regexPreset = RegexPreset.parse_title_with_fallback,
+                regexPresetsApps = emptySet(),
+                hostnameForPreset = { null },
+            )
+        )
+        assertNull(
+            RegexPresets.applyPreset(
+                scrobbleData = nonAppleSingle,
+                normalizedUrlHost = null,
+                regexPreset = RegexPreset.single_ep,
+                regexPresetsApps = emptySet(),
+                hostnameForPreset = { null },
+            )
+        )
+
+        val youtubeParsed = RegexPresets.applyPreset(
+            scrobbleData = albumlessTrack.copy(track = "Parsed Artist - Parsed Track"),
+            normalizedUrlHost = "youtube.com",
+            regexPreset = RegexPreset.parse_title,
+            regexPresetsApps = emptySet(),
+            hostnameForPreset = { if (it == RegexPreset.parse_title) "youtube.com" else null },
+        )
+        assertNotNull(youtubeParsed)
+        assertEquals("Parsed Artist", youtubeParsed.artist)
+        assertEquals("Parsed Track", youtubeParsed.track)
+
+        val appleSingleStripped = RegexPresets.applyPreset(
+            scrobbleData = nonAppleSingle,
+            normalizedUrlHost = "music.apple.com",
+            regexPreset = RegexPreset.single_ep,
+            regexPresetsApps = emptySet(),
+            hostnameForPreset = { if (it == RegexPreset.single_ep) "music.apple.com" else null },
+        )
+        assertNotNull(appleSingleStripped)
+        assertEquals("My Song", appleSingleStripped.album)
     }
 }

@@ -32,7 +32,10 @@ abstract class Scrobblable(val userAccount: UserAccountSerializable) {
 
     abstract suspend fun scrobble(scrobbleDatas: List<ScrobbleData>): Result<ScrobbleResult>
 
-    abstract suspend fun loveOrUnlove(track: Track, love: Boolean): Result<ScrobbleResult>
+    abstract suspend fun loveOrUnlove(
+        scrobbleData: ScrobbleData,
+        love: Boolean
+    ): Result<ScrobbleResult>
 
     abstract suspend fun delete(track: Track): Result<Unit>
 
@@ -163,10 +166,11 @@ enum class AccountType(val id: Int) {
     GNUFM(2),
 
     //    MALOJA(5),
+    TEALFM(10),
     PLEROMA(6),
     FILE(7);
 
-    val isCustom get() = this != LASTFM && this != LISTENBRAINZ && this != LIBREFM && this != FILE
+    val isCustom get() = this == CUSTOM_LISTENBRAINZ || this == CUSTOM_LISTENBRAINZ_2 || this == CUSTOM_LISTENBRAINZ_3 || this == GNUFM
 }
 
 object Scrobblables {
@@ -194,7 +198,7 @@ object Scrobblables {
                 }
             }
 
-            return scrobblablesCache.values
+            return scrobblablesCache.values.toList()
         }
 
     val current
@@ -255,6 +259,7 @@ object Scrobblables {
             AccountType.PLEROMA -> Pleroma(userAccount)
 
             AccountType.FILE -> FileScrobblable(userAccount)
+            AccountType.TEALFM -> dev.etorix.panoscrobbler.api.teal.Teal(userAccount)
         }
     }
 }

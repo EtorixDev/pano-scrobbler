@@ -10,6 +10,7 @@ import dev.etorix.panoscrobbler.api.lastfm.Album
 import dev.etorix.panoscrobbler.api.lastfm.Artist
 import dev.etorix.panoscrobbler.api.lastfm.LastFm
 import dev.etorix.panoscrobbler.api.lastfm.MusicEntry
+import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
 import dev.etorix.panoscrobbler.api.lastfm.Track
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff
@@ -83,7 +84,7 @@ class InfoVM(
 
     fun setLoved(track: Track, loved: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
-            ScrobbleEverywhere.loveOrUnlove(track, loved)
+            ScrobbleEverywhere.loveOrUnlove(ScrobbleData.fromTrack(track), loved)
         }
     }
 

@@ -8,7 +8,6 @@ import dev.etorix.panoscrobbler.utils.MetadataUtils
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.preset_album_version
@@ -46,23 +45,28 @@ object RegexPresets {
         RegexPreset.single_ep,
     )
 
-    // app id settings are currently ignored on linux, uses domain name instead
-    val hasSettings = if (!PlatformStuff.isDesktop)
-        listOf(
-            RegexPreset.parse_title,
-            RegexPreset.parse_title_with_fallback,
-        )
-    else
-        emptyList()
+    val hasSettings = listOf(
+        RegexPreset.parse_title,
+        RegexPreset.parse_title_with_fallback,
+    )
 
     private val applyOncePresets = listOf(
         RegexPreset.parse_title,
         RegexPreset.parse_title_with_fallback,
     )
 
-    val filteredPresets by lazy {
-        RegexPreset.entries.filterNot {
-            System.getProperty("os.name").startsWith("windows", ignoreCase = true) && it in applyOncePresets
+    val filteredPresets = RegexPreset.entries
+
+    fun hostnameForPreset(preset: RegexPreset): String? {
+        if (!PlatformStuff.isDesktop || System.getProperty("os.name")
+                .startsWith("windows", ignoreCase = true)
+        ) return null
+
+        return when (preset) {
+            RegexPreset.parse_title -> "youtube.com"
+            RegexPreset.parse_title_with_fallback -> "music.youtube.com"
+            RegexPreset.single_ep -> "music.apple.com"
+            else -> null
         }
     }
 
@@ -75,7 +79,7 @@ object RegexPresets {
         var newScrobbleData: ScrobbleData? = null
         val appliedPresets = mutableListOf<RegexPreset>()
 
-        val presetNames = PlatformStuff.mainPrefs.data.map { it.regexPresets }.first()
+        val presetNames = PlatformStuff.mainPrefs.data.first().regexPresets
 
         filteredPresets
             .filter { it.name in presetNames }
@@ -85,7 +89,7 @@ object RegexPresets {
                     newScrobbleData ?: scrobbleData,
                     normalizedUrlHost,
                     preset,
-                    PlatformStuff.mainPrefs.data.map { it.getRegexPresetApps(preset) }.first()
+                    PlatformStuff.mainPrefs.data.first().getRegexPresetApps(preset)
                 )
 
                 if (sd != null) {
@@ -122,11 +126,12 @@ object RegexPresets {
         }
     }
 
-    private fun applyPreset(
+    internal fun applyPreset(
         scrobbleData: ScrobbleData,
         normalizedUrlHost: String?,
         regexPreset: RegexPreset,
         regexPresetsApps: Set<String>,
+        hostnameForPreset: (RegexPreset) -> String? = ::hostnameForPreset,
     ): ScrobbleData? {
         val regexEdits = mutableListOf<RegexEdit>()
         var newScrobbleData: ScrobbleData? = null
@@ -149,16 +154,18 @@ object RegexPresets {
             RegexPreset.parse_title_with_fallback -> {
                 if (scrobbleData.appId in regexPresetsApps ||
                     regexPreset == RegexPreset.parse_title &&
-                    normalizedUrlHost == Stuff.HOST_YOUTUBE ||
+                    normalizedUrlHost != null &&
+                    normalizedUrlHost == hostnameForPreset(RegexPreset.parse_title) ||
                     regexPreset == RegexPreset.parse_title_with_fallback &&
-                    normalizedUrlHost == Stuff.HOST_YOUTUBE_MUSIC
+                    normalizedUrlHost != null &&
+                    normalizedUrlHost == hostnameForPreset(RegexPreset.parse_title_with_fallback)
                 ) {
                     val shouldParseTitle = (scrobbleData.album.isNullOrEmpty() &&
                             !scrobbleData.artist.endsWith("- Topic")) ||
                             scrobbleData.appId == Stuff.PACKAGE_YMUSIC && scrobbleData.album == "YMusic"
 
                     if (shouldParseTitle) {
-                        val (parsedArtist, parsedTitle) =
+                        val [parsedArtist, parsedTitle] =
                             MetadataUtils.parseYoutubeTitle(scrobbleData.track)
                         if (!parsedArtist.isNullOrEmpty() && !parsedTitle.isNullOrEmpty()) {
                             newScrobbleData = scrobbleData.copy(
@@ -233,7 +240,8 @@ object RegexPresets {
                             Stuff.PACKAGE_ITUNES_SMTC_WIN_STORE,
                             ignoreCase = true
                         ) ||
-                        normalizedUrlHost == Stuff.HOST_APPLE_MUSIC
+                        normalizedUrlHost != null &&
+                        normalizedUrlHost == hostnameForPreset(RegexPreset.single_ep)
 
                 if (isAppleMusic) {
                     regexEdits += RegexEdit(

@@ -167,10 +167,13 @@ fun MusicEntryListItem(
     menuContent: @Composable () -> Unit = {},
 ) {
     val hasOnlyOneClickable = onImageClick == null && onMenuToggle == null
-    var imageMemoryCacheKey by remember(entry) { mutableStateOf<MemoryCache.Key?>(null) }
     val context = LocalPlatformContext.current
     val isNowPlaying = (entry as? Track)?.isNowPlaying == true
     val accountType by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.currentAccountType }
+    val altMetadataSource by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.altMetadataSourceP }
+    var imageMemoryCacheKey by remember(entry, accountType, altMetadataSource, imageUrlOverride) {
+        mutableStateOf<MemoryCache.Key?>(null)
+    }
 
     val topText = if (entry is Track && entry.date != null)
         PanoTimeFormatter.relative(entry.date, stringResource(Res.string.time_just_now))
@@ -178,8 +181,12 @@ fun MusicEntryListItem(
         null
 
     val smallerCornerSize = if (isColumn) ZeroCornerSize else MaterialTheme.shapes.large.bottomEnd
+
+    val npColorA = MaterialTheme.colorScheme.primaryContainer
+    val npColorB = MaterialTheme.colorScheme.secondaryContainer
+
     val contentColor = if (isNowPlaying)
-        MaterialTheme.colorScheme.contentColorFor(MaterialTheme.colorScheme.primaryContainer)
+        MaterialTheme.colorScheme.contentColorFor(npColorA)
     else
         LocalContentColor.current
 
@@ -231,8 +238,11 @@ fun MusicEntryListItem(
             )
             .nowPlayingAnim(
                 nowPlaying = isNowPlaying,
-                colorA = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                colorB = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                colorA = npColorA.copy(alpha = 0.7f),
+                colorB = if (npColorB.run { red == green && green == blue })
+                    npColorA.copy(alpha = 0.7f) // hack for monochrome theme
+                else
+                    npColorB.copy(alpha = 0.7f),
             )
             .then(
                 if (hasOnlyOneClickable)
@@ -274,7 +284,11 @@ fun MusicEntryListItem(
                         forShimmer,
                         entry,
                         isColumn,
-                        fetchAlbumImageIfMissing
+                        fixedImageHeight,
+                        fetchAlbumImageIfMissing,
+                        accountType,
+                        altMetadataSource,
+                        imageUrlOverride,
                     ) {
                         if (forShimmer)
                             null
@@ -286,7 +300,8 @@ fun MusicEntryListItem(
                                             entry,
                                             accountType = accountType,
                                             isHeroImage = !fixedImageHeight,
-                                            fetchAlbumInfoIfMissing = fetchAlbumImageIfMissing
+                                            fetchAlbumInfoIfMissing = fetchAlbumImageIfMissing,
+                                            altMetadataSource = altMetadataSource,
                                         )
                                 )
                                 .placeholderMemoryCacheKey(imageMemoryCacheKey)
@@ -424,7 +439,7 @@ fun MusicEntryListItem(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (stonksDelta != null) {
-                                stonksIconForDelta(stonksDelta)?.let { (icon, color) ->
+                                stonksIconForDelta(stonksDelta)?.let { [icon, color] ->
                                     Icon(
                                         imageVector = icon,
                                         tint = color,
@@ -523,6 +538,7 @@ fun MusicEntryGridItem(
     forShimmer: Boolean = false,
 ) {
     val accountType by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.currentAccountType }
+    val altMetadataSource by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.altMetadataSourceP }
     val colors = ListItemDefaults.colors(
         containerColor = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.07f)
     )
@@ -546,7 +562,8 @@ fun MusicEntryGridItem(
                         entry,
                         accountType = accountType,
                         isHeroImage = isHero,
-                        fetchAlbumInfoIfMissing = fetchAlbumImageIfMissing
+                        fetchAlbumInfoIfMissing = fetchAlbumImageIfMissing,
+                        altMetadataSource = altMetadataSource,
                     ),
                 fallback = placeholderImageVectorPainter(null),
                 error = placeholderImageVectorPainter(entry),
@@ -629,7 +646,7 @@ fun MusicEntryGridItem(
                             .backgroundForShimmer(forShimmer)
                     ) {
                         if (stonksDelta != null) {
-                            stonksIconForDelta(stonksDelta)?.let { (icon, color) ->
+                            stonksIconForDelta(stonksDelta)?.let { [icon, color] ->
                                 Icon(
                                     imageVector = icon,
                                     tint = color,
@@ -843,7 +860,7 @@ fun DismissableNotice(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = if (title.length > 80) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f)
             )
 

@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 
@@ -23,15 +24,9 @@ fun PanoPager(
     content: @Composable (page: Int) -> Unit,
 ) {
     val initialPage by rememberSaveable { mutableIntStateOf(selectedPage) }
-    var validSelectedPage by rememberSaveable {
-        mutableIntStateOf(selectedPage.coerceIn(0, totalPages - 1))
-    }
+    val validSelectedPage = selectedPage.coerceIn(0, totalPages - 1)
     // rememberSaveable does not work with items scrolled away in HorizontalPager, so
     val pageStateHolder = rememberSaveableStateHolder()
-
-    LaunchedEffect(selectedPage) {
-        validSelectedPage = selectedPage.coerceIn(0, totalPages - 1)
-    }
 
     if (!PlatformStuff.isTv) {
         var firstPageChange by rememberSaveable { mutableStateOf(false) }
@@ -44,19 +39,27 @@ fun PanoPager(
         LaunchedEffect(validSelectedPage) {
             if (!firstPageChange) {
                 firstPageChange = true
-            } else
+            } else if (pagerState.settledPage != validSelectedPage || pagerState.isScrollInProgress) {
                 pagerState.animateScrollToPage(validSelectedPage)
+            }
         }
 
-        LaunchedEffect(pagerState.settledPage) {
+        LaunchedEffect(pagerState) {
             onSelectPage(pagerState.settledPage)
+
+            snapshotFlow { pagerState.isScrollInProgress }
+                .collect { scrolling ->
+                    if (!scrolling) {
+                        onSelectPage(pagerState.currentPage)
+                    }
+                }
         }
 
         HorizontalPager(
             state = pagerState,
             key = { it },
             modifier = modifier,
-            userScrollEnabled = !PlatformStuff.isDesktop,
+            userScrollEnabled = PlatformStuff.touchMode,
         ) { page ->
             pageStateHolder.SaveableStateProvider(page) {
                 content(page)

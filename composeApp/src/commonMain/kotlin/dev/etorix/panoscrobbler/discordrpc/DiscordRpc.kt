@@ -6,7 +6,6 @@ import dev.etorix.panoscrobbler.api.AccountType
 import dev.etorix.panoscrobbler.api.Scrobblables
 import dev.etorix.panoscrobbler.api.ScrobbleEverywhere
 import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
-import dev.etorix.panoscrobbler.media.PlayingTrackInfo
 import dev.etorix.panoscrobbler.media.PlayingTrackNotifyEvent
 import dev.etorix.panoscrobbler.media.notifyPlayingTrackEvent
 import dev.etorix.panoscrobbler.pref.AppItem
@@ -41,6 +40,7 @@ sealed interface DiscordActivity {
     data class Activity(
         val discordClientId: String,
         val hash: Int,
+        val localAlbumArtHash: Long,
         val scrobbleData: ScrobbleData,
         val name: String,
         // If specified, must be a string between 2 and 128 characters.
@@ -61,6 +61,8 @@ sealed interface DiscordActivity {
         val isPlaying: Boolean,
         val showPausedForSecs: Int,
         val canFetchArt: Boolean,
+        // part of the activity so that changing it is not swallowed by distinctUntilChanged
+        val appId: String,
     ) : DiscordActivity {
 
         /** Returns the start and end times. The end time is 0 if it is unknown. */
@@ -108,8 +110,9 @@ object DiscordRpc {
     }
 
     private val pausedHash = MutableStateFlow<Int?>(null)
-    private val lastStatus = MutableStateFlow(DiscordRpcStatus.ACTIVITY_STOPPED)
-    val wasSuccessful = lastStatus.map { it == DiscordRpcStatus.ACTIVITY_SET }
+    private val _lastStatus = MutableStateFlow(DiscordRpcStatus.ACTIVITY_STOPPED)
+    val wasSuccessful = _lastStatus.map { it == DiscordRpcStatus.ACTIVITY_SET }
+    val wasUnsuccessful = _lastStatus.map { it == DiscordRpcStatus.FAILED }
     private val retryDelay = 10.seconds
     private val clearIdleTimeout = 5.minutes
     private var collectorJob: Job? = null
@@ -212,11 +215,11 @@ object DiscordRpc {
                 .mapLatest { activity ->
                     Logger.d { "DiscordRpc: activity=$activity" }
                     activity ?: return@mapLatest
-                    var success = lastStatus.value != DiscordRpcStatus.FAILED
+                    var success = _lastStatus.value != DiscordRpcStatus.FAILED
                     do {
                         if (!success) delay(retryDelay)
                         success = DiscordRpcPlatform.update(activity)
-                        lastStatus.value = when {
+                        _lastStatus.value = when {
                             success && activity is DiscordActivity.Activity -> DiscordRpcStatus.ACTIVITY_SET
                             success && activity is DiscordActivity.Clear -> DiscordRpcStatus.ACTIVITY_CLEARED
                             success && activity is DiscordActivity.Stop -> DiscordRpcStatus.ACTIVITY_STOPPED
@@ -226,7 +229,7 @@ object DiscordRpc {
                         if (activity !is DiscordActivity.Activity) break
 
                         if (success && activity.artUrl.isEmpty() && activity.isPlaying && activity.canFetchArt)
-                            fetchArt(activity.scrobbleData, activity.hash)
+                            fetchArt(activity.scrobbleData, activity.hash, activity.localAlbumArtHash)
 
                         if (!success) {
                             Logger.d { "DiscordRpc: retrying" }
@@ -235,7 +238,7 @@ object DiscordRpc {
                                 pausedHash.first { it != activity.hash }
                             }
                             success = DiscordRpcPlatform.update(DiscordActivity.Clear)
-                            lastStatus.value = if (success)
+                            _lastStatus.value = if (success)
                                 DiscordRpcStatus.ACTIVITY_CLEARED
                             else
                                 DiscordRpcStatus.FAILED
@@ -243,7 +246,7 @@ object DiscordRpc {
                             if (success) {
                                 delay(clearIdleTimeout)
                                 if (DiscordRpcPlatform.update(DiscordActivity.Stop))
-                                    lastStatus.value = DiscordRpcStatus.ACTIVITY_STOPPED
+                                    _lastStatus.value = DiscordRpcStatus.ACTIVITY_STOPPED
                             }
                         }
                     } while (!success)
@@ -254,17 +257,38 @@ object DiscordRpc {
         }
     }
 
-    private suspend fun fetchArt(scrobbleData: ScrobbleData, hash: Int) {
-        val additionalMetadata = ScrobbleEverywhere.fetchNowPlayingAlbumArt(scrobbleData)
-        if (additionalMetadata.shouldFetchAgain) return
+    private suspend fun fetchArt(
+        scrobbleData: ScrobbleData,
+        hash: Int,
+        localAlbumArtHash: Long,
+    ) {
+        val attemptedSources = mutableSetOf<MainPrefs.DiscordRpcSettings.AlbumArtSources>()
+        while (true) {
+            val additionalMetadata = ScrobbleEverywhere.fetchAlbumArtForDiscordRpc(
+                localAlbumArtHash = localAlbumArtHash,
+                scrobbleData = scrobbleData,
+                attemptedSources = attemptedSources,
+            )
+            if (additionalMetadata.shouldFetchAgain) {
+                val wait = ScrobbleEverywhere.altMetadataRetryAfter().coerceAtLeast(1.seconds)
+                Logger.d { "DiscordRpc artUrl rate-limited, retrying in $wait" }
+                delay(wait)
+                continue
+            }
 
-        notifyPlayingTrackEvent(
-            PlayingTrackNotifyEvent.ArtUrlFetched(hash, additionalMetadata.artUrl.orEmpty())
-        )
-        if (!additionalMetadata.artUrl.isNullOrEmpty()) {
-            Logger.d { "DiscordRpc artUrl fetched: ${additionalMetadata.artUrl}" }
-        } else {
-            Logger.e { "DiscordRpc artUrl: ${additionalMetadata.artUrl}" }
+            val artUrl = additionalMetadata.artUrl
+            if (!artUrl.isNullOrEmpty()) {
+                notifyPlayingTrackEvent(
+                    PlayingTrackNotifyEvent.ArtUrlFetched(
+                        hash,
+                        artUrl
+                    )
+                )
+                Logger.d { "DiscordRpc artUrl fetched: $artUrl" }
+            } else {
+                Logger.d { "DiscordRpc artUrl not found" }
+            }
+            return
         }
     }
 
@@ -293,6 +317,7 @@ object DiscordRpc {
         return DiscordActivity.Activity(
             discordClientId = Stuff.DISCORD_CLIENT_ID,
             hash = hash,
+            localAlbumArtHash = trackPlaying.localAlbumArtHash,
             scrobbleData = trackPlaying.scrobbleData,
             name = name.clamp(2, 128),
             state = state.clamp(2, 128),
@@ -308,8 +333,9 @@ object DiscordRpc {
             isPlaying = true,
             showPausedForSecs = settings.showPausedForSecs,
             canFetchArt = settings.albumArt &&
-                    settings.albumArtFromNowPlaying &&
-                    trackPlaying.artUrlState == PlayingTrackInfo.ArtUrlState.CanFetch,
+                    settings.albumArtSourcesP.isNotEmpty() &&
+                    trackPlaying.artUrlState.url.isNullOrEmpty(),
+            appId = settings.appId,
         )
     }
 

@@ -5,7 +5,9 @@ import android.provider.DocumentsContract
 import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -95,7 +97,9 @@ actual class PlatformFile actual constructor(fileUri: String) {
 
     actual suspend fun writeAppend(block: suspend (OutputStream) -> Unit) {
         withContext(Dispatchers.IO) {
-            contentResolver.openOutputStream(parsedUri, "wa")?.use {
+            val outputStream = contentResolver.openOutputStream(parsedUri, "wa")
+                ?: throw IOException("Failed to open output stream for append: $uri")
+            outputStream.use {
                 block(it)
             }
         }
@@ -103,11 +107,20 @@ actual class PlatformFile actual constructor(fileUri: String) {
 
     actual suspend fun overwrite(block: suspend (OutputStream) -> Unit) {
         withContext(Dispatchers.IO) {
-            contentResolver.openOutputStream(parsedUri, "w")?.use {
+            val outputStream = try {
+                contentResolver.openOutputStream(parsedUri, "wt")
+            } catch (_: IllegalArgumentException) {
+                contentResolver.openOutputStream(parsedUri, "w")
+            } catch (_: UnsupportedOperationException) {
+                contentResolver.openOutputStream(parsedUri, "w")
+            }
+            outputStream?.use {
                 block(it)
             }
         }
     }
+
+    actual suspend fun replaceAtomically(writeTo: suspend (File) -> Boolean): Boolean = false
 
     actual suspend fun read(block: suspend (InputStream) -> Unit) {
         withContext(Dispatchers.IO) {

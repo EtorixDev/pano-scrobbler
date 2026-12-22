@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.etorix.panoscrobbler.api.AccountType
 import dev.etorix.panoscrobbler.api.Scrobblables
@@ -56,6 +57,7 @@ import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.move_left
 import pano_scrobbler.composeapp.generated.resources.move_right
 import pano_scrobbler.composeapp.generated.resources.no_apps_enabled
+import pano_scrobbler.composeapp.generated.resources.nothing
 import pano_scrobbler.composeapp.generated.resources.pref_logout
 import pano_scrobbler.composeapp.generated.resources.reset
 import pano_scrobbler.composeapp.generated.resources.scrobbler_off
@@ -141,6 +143,7 @@ fun <T> DropdownPref(
     toLabel: @Composable (T) -> String,
     copyToSave: MainPrefs.(T) -> MainPrefs,
     modifier: Modifier = Modifier,
+    isError: Boolean = false,
     enabled: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -156,6 +159,7 @@ fun <T> DropdownPref(
             {
                 Text(
                     text = toLabel(selectedValue),
+                    color = if (isError) MaterialTheme.colorScheme.error else Color.Unspecified
                 )
             }
         } else null,
@@ -165,6 +169,7 @@ fun <T> DropdownPref(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(text)
+
             Icon(
                 imageVector = Icons.ArrowDropDown,
                 contentDescription = null,
@@ -203,14 +208,24 @@ fun MultiSelectDropdownPref(
     text: String,
     checkedValues: Set<String>,
     values: Set<String>,
-    toLabel: (String) -> String,
+    toLabel: @Composable (String) -> String,
+    canReorder: Boolean, // false = keep the ordering from "values"
     copyToSave: MainPrefs.(Set<String>) -> MainPrefs,
     modifier: Modifier = Modifier,
+    toSummary: @Composable (String) -> String = toLabel,
+    toSupportingText: @Composable (String) -> String? = { null },
+    lockedCheckedItems: Set<String> = emptySet(),
+    unavailableItems: Set<String> = emptySet(),
     enabled: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var checkedSet by remember(checkedValues) { mutableStateOf(checkedValues) }
-    val orderedValues = remember(checkedValues, values) { checkedValues + (values - checkedValues) }
+    val effectiveChecked = remember(checkedSet, lockedCheckedItems, unavailableItems) {
+        lockedCheckedItems + (checkedSet - unavailableItems)
+    }
+    val orderedValues = remember(checkedValues, values, canReorder) {
+        if (canReorder) checkedValues + (values - checkedValues) else values
+    }
 
     ListItem(
         modifier = modifier,
@@ -221,7 +236,8 @@ fun MultiSelectDropdownPref(
         onCheckedChange = { expanded = it },
         supportingContent = {
             Text(
-                text = checkedSet.joinToString(),
+                text = effectiveChecked.map { toSummary(it) }.joinToString()
+                    .ifEmpty { stringResource(Res.string.nothing) },
             )
         },
     ) {
@@ -239,27 +255,37 @@ fun MultiSelectDropdownPref(
                     PanoDropdownMenu(
                         expanded = true,
                         onDismissRequest = {
-                            Stuff.appScope.launch { mainPrefs.updateData { it.copyToSave(checkedSet) } }
+                            Stuff.appScope.launch { mainPrefs.updateData { it.copyToSave(checkedSet - lockedCheckedItems) } }
                             expanded = false
                         }
                     ) {
                         orderedValues.forEachIndexed { index, value ->
-                            val checked = value in checkedSet
+                            val isLockedChecked = value in lockedCheckedItems
+                            val isUnavailable = value in unavailableItems
+                            val checked = isLockedChecked || (!isUnavailable && value in checkedSet)
 
                             checkableItem(
                                 text = { Text(text = toLabel(value)) },
+                                supportingText = { toSupportingText(value)?.let { Text(it) } },
+                                enabled = !isLockedChecked && !isUnavailable,
                                 checked = checked,
                                 onCheckedChange = {
-                                    if (it) {
-                                        checkedSet += value
+                                    val newCheckedSet = if (it) {
+                                        checkedSet + value
                                     } else {
-                                        checkedSet -= value
+                                        checkedSet - value
+                                    }
+
+                                    checkedSet = if (canReorder) {
+                                        newCheckedSet
+                                    } else {
+                                        values intersect newCheckedSet
                                     }
                                 },
                                 trailingContent = if (checked) {
                                     {
-                                        val pos = remember(checkedSet) {
-                                            (checkedSet.indexOf(value) + 1).format()
+                                        val pos = remember(effectiveChecked) {
+                                            (effectiveChecked.indexOf(value) + 1).format()
                                         }
                                         Text(text = pos)
                                     }
@@ -427,7 +453,6 @@ fun SliderPref(
                             icon = Icons.ResetSettings,
                             contentDescription = stringResource(Res.string.reset),
                             onClick = {
-                                state.value = default.toFloat()
                                 Stuff.appScope.launch { mainPrefs.updateData { it.copyToSave(default) } }
                             },
                         )
@@ -439,8 +464,10 @@ fun SliderPref(
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text)
-            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = text,
+                modifier = Modifier.weight(1f)
+            )
             Text(
                 text = stringRepresentation(state.value.roundToInt()),
             )
@@ -548,13 +575,11 @@ fun AccountPref(
                                     dropdownShown = false
                                     Stuff.appScope.launch {
                                         PlatformStuff.mainPrefs.updateData { p ->
-                                            val accounts = p.scrobbleAccounts.map { account ->
-                                                if (account.type == type)
-                                                    account.copy(canScrobble = !account.canScrobble)
-                                                else
-                                                    account
-                                            }
-                                            p.copy(scrobbleAccounts = accounts)
+                                            // Use the current account: token refresh may have updated it
+                                            // since this menu was composed.
+                                            p.copy(scrobbleAccounts = p.scrobbleAccounts.map {
+                                                if (it.type == type) it.copy(canScrobble = !it.canScrobble) else it
+                                            })
                                         }
                                     }
                                 }

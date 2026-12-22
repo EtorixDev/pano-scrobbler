@@ -77,7 +77,7 @@ class DigestWorker(
         }
 
         // self-schedule next digest
-        val (nextWeek, nextMonth) = nextWeekAndMonth()
+        val [nextWeek, nextMonth] = nextWeekAndMonth()
 
         DigestWork.schedule(
             nextWeek,
@@ -112,7 +112,7 @@ class DigestWorker(
                 Stuff.TYPE_ARTISTS to artists,
                 Stuff.TYPE_ALBUMS to albums,
                 Stuff.TYPE_TRACKS to tracks
-            ).mapNotNull { (type, deferred) ->
+            ).mapNotNull { [type, deferred] ->
                 val kResult = deferred.await()
                 val result = kResult.getOrNull() ?: return@mapNotNull null
                 if (result.entries.isEmpty()) return@mapNotNull null
@@ -121,7 +121,7 @@ class DigestWorker(
 
             // formatted SpannedString no longer works on my version of Android 16
             val notificationText = StringBuilder()
-            textsList.forEachIndexed { index, (type, text) ->
+            textsList.forEachIndexed { index, [type, text] ->
                 val title = when (type) {
                     Stuff.TYPE_ARTISTS -> getString(Res.string.top_artists)
                     Stuff.TYPE_ALBUMS -> getString(Res.string.top_albums)
@@ -167,7 +167,7 @@ class DigestWorker(
 
     companion object {
         suspend fun nextWeekAndMonth(): Pair<Long, Long> {
-            val (storedDigestSeconds, firstDayOfWeek) = PlatformStuff.mainPrefs.data
+            val [storedDigestSeconds, firstDayOfWeek] = PlatformStuff.mainPrefs.data
                 .map { it.digestSeconds to it.firstDayOfWeek }.first()
 
             val digestSeconds = storedDigestSeconds ?: (60..(30 * 60)).random()

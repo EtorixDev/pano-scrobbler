@@ -64,7 +64,42 @@ interface PendingScrobblesDao {
     }
 
     @Update(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun update(ps: PendingScrobble)
+    suspend fun update(ps: PendingScrobble): Int
+
+    @Query("UPDATE $tableName SET services = :servicesBitset WHERE _id = :id")
+    suspend fun updateServices(id: Long, servicesBitset: Int): Int
+
+    @Query("UPDATE $tableName SET services = :remainingServicesBitset WHERE _id = :id AND event = :event AND services = :expectedServicesBitset")
+    suspend fun updateServicesIfUnchanged(
+        id: Long,
+        event: ScrobbleEvent,
+        expectedServicesBitset: Int,
+        remainingServicesBitset: Int,
+    ): Int
+
+    @Query("UPDATE $tableName SET lastFailedTimestamp = :lastFailedTimestamp, lastFailedReason = :lastFailedReason, canForceRetry = :canForceRetry WHERE _id = :id AND event = :event")
+    suspend fun logFailureIfUnchanged(
+        id: Long,
+        event: ScrobbleEvent,
+        lastFailedTimestamp: Long,
+        lastFailedReason: String?,
+        canForceRetry: Boolean,
+    ): Int
+
+    suspend fun logFailureIfUnchanged(
+        id: Long,
+        event: ScrobbleEvent,
+        exceptions: List<Throwable>,
+    ): Int = logFailureIfUnchanged(
+        id = id,
+        event = event,
+        lastFailedTimestamp = System.currentTimeMillis(),
+        lastFailedReason = exceptions.firstOrNull()?.redactedMessage?.take(100),
+        canForceRetry = exceptions.any { it.isNetworkRetryable },
+    )
+
+    @Query("DELETE FROM $tableName WHERE _id = :id AND event = :event AND services = :servicesBitset")
+    suspend fun deleteIfUnchanged(id: Long, event: ScrobbleEvent, servicesBitset: Int): Int
 
     @Query("UPDATE $tableName SET services = services & ~:loggedOutAccountsBitset WHERE services & :loggedOutAccountsBitset != 0")
     suspend fun removeLoggedOutAccounts(loggedOutAccountsBitset: Int)

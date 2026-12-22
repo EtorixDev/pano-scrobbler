@@ -55,11 +55,10 @@ object AndroidStuff {
             // For API 28+ we can use Application.getProcessName()
             Application.getProcessName()
         } else {
-            Class
-                .forName("android.app.ActivityThread")
-                .getDeclaredMethod("currentProcessName")
-                .apply { isAccessible = true }
-                .invoke(null) as String
+            runCatching {
+                // The file is NUL-terminated (and possibly NUL-padded)
+                File("/proc/self/cmdline").readText().substringBefore('\u0000')
+            }.getOrNull()
         }
 
         procName == BuildKonfig.APP_ID
@@ -72,6 +71,10 @@ object AndroidStuff {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
         else PendingIntent.FLAG_UPDATE_CURRENT
+
+    val mandatoryPersistentNoti =
+        Build.VERSION.SDK_INT == 37 && Build.getMinorSdkVersion(Build.VERSION.SDK_INT_FULL) >= 2
+                || Build.VERSION.SDK_INT > 37
 
 //    @RequiresApi(Build.VERSION_CODES.Q)
 //    @Throws(IOException::class)
@@ -192,7 +195,7 @@ object AndroidStuff {
         if (PlatformStuff.isTv)
             return emptyList()
 
-        return STARTUPMGR_INTENTS.filter { it.first == pkg }.map { (_, klass) ->
+        return STARTUPMGR_INTENTS.filter { it.first == pkg }.map { [_, klass] ->
             Intent().setComponent(ComponentName(pkg, klass)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }

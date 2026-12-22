@@ -29,7 +29,6 @@ data class ThemePreviewSettings(
     val contrastMode: ContrastMode,
     val alpha: Float,
     val blurMainWindow: Boolean,
-    val blurSubWindow: Boolean,
 )
 
 object ThemePreviewController {
@@ -52,6 +51,7 @@ object ThemePreviewController {
 
 @Composable
 fun AppTheme(
+    isDialogActivity: Boolean = false,
     onInitDone: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -71,9 +71,6 @@ fun AppTheme(
         it.themeBlurMainWindow
     }
     var osWindowBlur by rememberSaveable { mutableStateOf(false) }
-    val blurSubWindowPref by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
-        it.themeBlurSubWindow
-    }
 
     val alpha by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
         if (PlatformStuff.isTv)
@@ -93,9 +90,8 @@ fun AppTheme(
     val activeContrastMode = previewSettings?.contrastMode ?: contrastMode
     val activeAlpha = previewSettings?.alpha ?: alpha
     val activeBlurMainWindow = previewSettings?.blurMainWindow ?: blurMainWindowPref
-    val activeBlurSubWindow = previewSettings?.blurSubWindow ?: blurSubWindowPref
     val blurMainWindow = PlatformStuff.supportsBlur && activeBlurMainWindow && osWindowBlur
-    val blurSubWindow = PlatformStuff.supportsBlur && activeBlurSubWindow && osWindowBlur
+    val blurSubWindow = blurMainWindow
 
     if (prefsVersion == 0)
         return
@@ -116,7 +112,8 @@ fun AppTheme(
         activeThemeStyle,
         activeAlpha,
         blurMainWindow,
-        blurSubWindow
+        blurSubWindow,
+        isDialogActivity
     ) {
         val avatarColors = ThemeUtils.themeHues
             .filter { it != activeThemeHue }
@@ -129,9 +126,14 @@ fun AppTheme(
                 )
             }
 
+        val midAlpha = activeAlpha + (1f - activeAlpha) * 0.6f
+//        val highAlpha = activeAlpha + (1f - activeAlpha) * 0.8f
+
         ThemeAttributes(
             isDark = isDark,
-            isTranslucent = activeAlpha < 1f,
+            alpha = activeAlpha,
+            modalAlpha = if (isDialogActivity) midAlpha else 1f,
+            surfaceAlpha = midAlpha,
             blurMainWindow = blurMainWindow,
             blurSubWindow = blurSubWindow,
             contrastMode = activeContrastMode,
@@ -143,9 +145,9 @@ fun AppTheme(
 
     val colorScheme: ColorScheme = when {
         activeDynamic && PlatformStuff.supportsDynamicColors -> {
-            remember(isDark, activeAlpha, blurSubWindow) {
+            remember(isDark, activeAlpha, blurSubWindow, isDialogActivity) {
                 getDynamicColorScheme(activity, isDark)
-                    .withAlpha(activeAlpha, blurSubWindow)
+                    .withAlpha(activeAlpha, blurSubWindow, isDialogActivity)
             }
         }
 
@@ -158,7 +160,8 @@ fun AppTheme(
                 activeRandom,
                 randomHue,
                 activeAlpha,
-                blurSubWindow
+                blurSubWindow,
+                isDialogActivity
             ) {
                 val hue = if (activeRandom)
                     randomHue
@@ -170,7 +173,7 @@ fun AppTheme(
                     isDark = isDark,
                     style = activeThemeStyle,
                     contrastMode = activeContrastMode,
-                ).withAlpha(activeAlpha, blurSubWindow)
+                ).withAlpha(activeAlpha, blurSubWindow, isDialogActivity)
             }
         }
     }
@@ -201,21 +204,25 @@ fun AppTheme(
     }
 }
 
-private fun ColorScheme.withAlpha(alpha: Float, hasBlur: Boolean): ColorScheme {
-    fun boostAlpha(alpha: Float, boost: Float) = alpha + (1f - alpha) * boost
+private fun ColorScheme.withAlpha(
+    alpha: Float,
+    hasBlur: Boolean,
+    transparentDialogBg: Boolean
+): ColorScheme {
+//    fun boostAlpha(alpha: Float, boost: Float) = alpha + (1f - alpha) * boost
 
     if (alpha == 1f && !hasBlur) return this
 
-    val midAlpha = boostAlpha(alpha.coerceIn(0.5f, 1f), 0.6f)
-    val highAlpha = boostAlpha(alpha.coerceIn(0.5f, 1f), 0.8f)
+//    val midAlpha = boostAlpha(alpha.coerceIn(0.5f, 1f), 0.6f)
+//    val highAlpha = boostAlpha(alpha.coerceIn(0.5f, 1f), 0.8f)
 
     return copy(
         background = background.copy(alpha = alpha),
         surface = surface.copy(alpha = alpha),
-        surfaceContainerLow = surfaceContainerLow.copy(alpha = if (hasBlur) midAlpha else highAlpha),
-        surfaceContainerHigh = surfaceContainerHigh.copy(alpha = if (hasBlur) midAlpha else highAlpha),
-        surfaceContainerHighest = surfaceContainerHighest.copy(alpha = if (hasBlur) midAlpha else highAlpha),
-        surfaceContainer = surfaceContainer.copy(alpha = if (hasBlur) midAlpha else highAlpha),
+//        surfaceContainer = surfaceContainer.copy(alpha = alpha), // if (hasBlur) midAlpha else highAlpha),
+//        surfaceContainerLow = if (transparentDialogBg && hasBlur) surfaceContainerLow.copy(alpha = midAlpha) else surfaceContainerLow, // bottom sheets
+//        surfaceContainerHigh = surfaceContainerHigh.copy(alpha = if (hasBlur) midAlpha else highAlpha),
+//        surfaceContainerHighest = surfaceContainerHighest.copy(alpha = if (hasBlur) midAlpha else highAlpha),
         outlineVariant = if (alpha < 1f)
             lerp(outlineVariant, outline, alpha.coerceAtLeast(0.65f)) // fix for bad contrast
         else

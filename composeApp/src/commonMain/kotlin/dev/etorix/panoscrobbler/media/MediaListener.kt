@@ -3,15 +3,25 @@ package dev.etorix.panoscrobbler.media
 
 import co.touchlab.kermit.Logger
 import dev.etorix.panoscrobbler.BuildKonfig
+import dev.etorix.panoscrobbler.api.ScrobbleEverywhere
+import dev.etorix.panoscrobbler.discordrpc.CoverUploader
 import dev.etorix.panoscrobbler.discordrpc.DiscordRpc
+import dev.etorix.panoscrobbler.pref.MainPrefs
 import dev.etorix.panoscrobbler.utils.PanoNotifications
 import dev.etorix.panoscrobbler.utils.PlatformStuff
+import dev.etorix.panoscrobbler.utils.Stuff
 import dev.etorix.panoscrobbler.utils.Stuff.stateInWithCache
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.Objects
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.time.Duration.Companion.seconds
@@ -40,8 +50,6 @@ abstract class MediaListener(
 
     private var scrobblerPausedTill = -1L
 
-    protected abstract val notifyTimelineUpdates: Boolean
-
     private val scrobbleTimingPrefs =
         PlatformStuff.mainPrefs.data.stateInWithCache(scope) {
             ScrobbleTimingPrefs(
@@ -51,6 +59,21 @@ abstract class MediaListener(
                 useTrackProgress = it.useTrackProgressP,
             )
         }
+
+    protected val needAlbumArtBytes =
+        combine(
+            mainPrefs.data.map {
+                val d = it.discordRpc
+                d.enabled &&
+                        MainPrefs.DiscordRpcSettings.AlbumArtSources.Upload in d.albumArtSourcesP &&
+                        d.uploadApiUrl.isNotEmpty() && d.uploadApiToken.isNotEmpty()
+            },
+            DiscordRpc.wasUnsuccessful
+        ) { uploadAlbumArt, wasUnsuccessful ->
+            uploadAlbumArt && !wasUnsuccessful
+        }
+            .distinctUntilChanged()
+            .stateIn(scope, SharingStarted.Eagerly, false)
 
     protected val sessionTrackers = mutableMapOf<MediaTrackerKey, SessionTracker>()
     private val cachedInfos = mutableMapOf<String, PlayingTrackInfo>()
@@ -176,7 +199,7 @@ abstract class MediaListener(
     ) {
         val it = sessionTrackers.iterator()
         while (it.hasNext()) {
-            val (sessionKey, sessionTracker) = it.next()
+            val [sessionKey, sessionTracker] = it.next()
             if (sessionKey !in keysToKeep) {
                 sessionTracker.stop()
                 releaseScrobbleLockIfHeldBy(sessionKey)
@@ -201,9 +224,7 @@ abstract class MediaListener(
 
         private var lastPlaybackState: CommonPlaybackState? = null
         var isMuted = false
-        var lastDuration = trackInfo.durationMillis
-            private set
-//        private var lastPosition = 0L
+        private var lastUserRating: Float? = null
 
         fun scrobble(reschedule: Boolean = false) {
             Logger.d { "playing: timePlayed=${trackInfo.timePlayed} title=${trackInfo.title} hash=${trackInfo.hash.toHexString()}" }
@@ -269,13 +290,15 @@ abstract class MediaListener(
                         metadata.title == trackInfo.origTitle &&
                         metadata.album == trackInfo.origAlbum &&
                         metadata.albumArtist == trackInfo.origAlbumArtist
-            // Some players continuously adjust the reported duration by a few milliseconds.
-            val onlyDurationUpdated = sameAsOld && abs(metadata.duration - lastDuration) > 1000L
+            // Some players continuously adjust the reported duration by a few milliseconds,
+            // or flap between -1000/-1/0 and the real value. Ignore >0 -> <=0 but accept <=0 -> positive.
+            val onlyDurationUpdated = sameAsOld && metadata.duration > 0 &&
+                    (trackInfo.durationMillis <= 0 || abs(metadata.duration - trackInfo.durationMillis) > 1000L)
 
             if (BuildKonfig.DEBUG || (!sameAsOld || onlyDurationUpdated))
                 Logger.i { "$metadata $lastPlaybackState ${hashCode().toHexString()}" }
 
-            if (!sameAsOld || (onlyDurationUpdated && metadata.duration > 0)) {
+            if (!sameAsOld || onlyDurationUpdated) {
                 if (sameAsOld) {
                     trackInfo.updateDuration(metadata.duration)
                     trackInfo.updateAdditionalMetadata(metadata.extraTags, metadata.artUrl)
@@ -288,9 +311,10 @@ abstract class MediaListener(
                         trackNumber = metadata.trackNumber,
                         durationMillis = metadata.duration,
                         normalizedUrlHost = metadata.normalizedUrlHost,
-                        artUrl = metadata.artUrl,
                         extraTags = metadata.extraTags,
                     )
+                    if (metadata.artUrl != null)
+                        trackInfo.setArtUrl(metadata.artUrl)
                     trackInfo.resetPlaybackProgress()
                 }
 
@@ -327,7 +351,9 @@ abstract class MediaListener(
                 PanoNotifications.updatePlayingTrackState(trackInfo.toTrackPlayingEvent())
             }
 
-            lastDuration = metadata.duration
+            checkRatingChanged(metadata.userRating, lastUserRating, sameAsOld)
+
+            lastUserRating = metadata.userRating
         }
 
         fun ignoreScrobble() {
@@ -356,14 +382,16 @@ abstract class MediaListener(
                 return
             }
 
-//            val positionDelta = playbackInfo.position - lastPosition
-            val isPossiblyAtStart = trackInfo.durationMillis > 0 &&
-                    playbackInfo.position in 0..START_POS_LIMIT
-//                        (playbackInfo.position < START_POS_LIMIT ||
-//                        trackInfo.durationMillis > 0 && positionDelta < trackInfo.durationMillis * 0.5
-//                        )
-
             val previousPosition = trackInfo.lastKnownPlaybackPositionMillis
+            val repeatEndThreshold =
+                (trackInfo.durationMillis * 0.85).toLong()
+                    .coerceAtLeast(trackInfo.durationMillis - REPEAT_POLL_END_MARGIN)
+            val isPossiblyAtStart = trackInfo.durationMillis > 0 && playbackInfo.position >= 0 &&
+                    (playbackInfo.position <= START_POS_LIMIT ||
+                            previousPosition >= repeatEndThreshold &&
+                            playbackInfo.position <= REPEAT_POLL_START_LIMIT &&
+                            previousPosition - playbackInfo.position > trackInfo.durationMillis * 0.75)
+
             val timelineChanged = playbackInfo.state == CommonPlaybackState.Playing &&
                     trackInfo.setTimelineStartTime(playbackInfo.position)
 
@@ -424,12 +452,12 @@ abstract class MediaListener(
                                     )
                         ) {
                             scrobble()
-                        } else if ((timelineChanged && notifyTimelineUpdates || playbackStateChanged) &&
+                        } else if ((timelineChanged || playbackStateChanged) &&
                             trackInfo.scrobbledState < PlayingTrackInfo.ScrobbledState.SCROBBLE_SUBMITTED
                         ) {
                             // update notification
                             notifyPlayingTrackEvent(trackInfo.toTrackPlayingEvent())
-                        } else if ((timelineChanged && notifyTimelineUpdates || playbackStateChanged) &&
+                        } else if ((timelineChanged || playbackStateChanged) &&
                             trackInfo.scrobbledState == PlayingTrackInfo.ScrobbledState.SCROBBLE_SUBMITTED
                         ) {
                             // Resume presence without restarting scrobbling or restoring edit actions.
@@ -446,6 +474,44 @@ abstract class MediaListener(
 
             lastPlaybackState = playbackInfo.state
 
+        }
+
+        private fun checkRatingChanged(newRating: Float?, oldRating: Float?, trackIsSame: Boolean) {
+            val ratingBool =
+                if (newRating != null && oldRating != null && newRating != oldRating && trackIsSame) {
+                    newRating >= 0.75f
+                } else {
+                    Logger.d { "newRating=$newRating, skipping" }
+                    return
+                }
+
+            if (trackInfo.userLovedMayEcho && trackInfo.userLoved != ratingBool || !trackInfo.userLovedMayEcho) {
+                Logger.d { "ratingEvent=$ratingBool" }
+                val ratedHash = trackInfo.hash
+                val ratedScrobbleData = trackInfo.toScrobbleData(false)
+                val ratedTimestamp = ratedScrobbleData.timestamp
+                Stuff.appScope.launch(Dispatchers.IO) {
+                    val linkRatingToLoved =
+                        PlatformStuff.mainPrefs.data.map { it.linkRatingToLoved }.first()
+                    if (linkRatingToLoved) {
+                        if (trackInfo.hash == ratedHash &&
+                            trackInfo.toScrobbleData(false).timestamp == ratedTimestamp
+                        ) {
+                            trackInfo.loved(userLoved = ratingBool, mayEcho = false)
+                            if (trackInfo.isPlaying &&
+                                trackInfo.notiKey in PanoNotifications.playingTrackStates.value
+                            ) {
+                                PanoNotifications.notifyScrobble(trackInfo.toTrackPlayingEvent())
+                            }
+                        }
+
+                        ScrobbleEverywhere.loveOrUnlove(
+                            ratedScrobbleData,
+                            love = ratingBool
+                        )
+                    }
+                }
+            }
         }
 
         open fun pause() {
@@ -466,16 +532,56 @@ abstract class MediaListener(
 
         open fun stop() {
             DiscordRpc.paused(trackInfo.hash)
+            CoverUploader.dequeue(key)
         }
 
         abstract fun love()
         abstract fun unlove()
         abstract fun skip()
         abstract fun onBeforeScrobble()
+        fun onAlbumArt(artImage: SessionArtImage) {
+            if (!trackInfo.artUrlState.url.isNullOrEmpty())
+                return
+
+            val artTrackHash = trackInfo.hash
+            val artTrackGeneration = trackInfo.trackGeneration
+            val metaHash = Objects.hash(artImage.metaHash(), artTrackHash)
+            if (metaHash == trackInfo.localAlbumArtMetaHash)
+                return
+
+            Stuff.appScope.launch(Dispatchers.IO) {
+                val contentHash = artImage.contentHash()
+                if (contentHash == 0L)
+                    return@launch
+                if (trackInfo.hash != artTrackHash ||
+                    trackInfo.trackGeneration != artTrackGeneration
+                )
+                    return@launch
+
+                CoverUploader.enqueue(key, artImage, contentHash)
+
+                if (trackInfo.hash == artTrackHash &&
+                    trackInfo.trackGeneration == artTrackGeneration
+                ) {
+                    val changed = trackInfo.localAlbumArtHash != contentHash
+                    trackInfo.putLocalAlbumArtHash(metaHash, contentHash)
+                    if (changed &&
+                        trackInfo.isPlaying &&
+                        trackInfo.artUrlState.url.isNullOrEmpty() &&
+                        trackInfo.scrobbledState in PlayingTrackInfo.ScrobbledState.PREPROCESSED..
+                                PlayingTrackInfo.ScrobbledState.SCROBBLE_SUBMITTED
+                    ) {
+                        PanoNotifications.updatePlayingTrackState(trackInfo.toTrackPlayingEvent())
+                    }
+                }
+            }
+        }
     }
 
     companion object {
         private const val START_POS_LIMIT = 1500L
+        private const val REPEAT_POLL_START_LIMIT = 5_000L
+        private const val REPEAT_POLL_END_MARGIN = 10_000L
 
         // how long a newly-arriving session is given to find out whether the
         // current lock holder is just lingering through a state-update lag

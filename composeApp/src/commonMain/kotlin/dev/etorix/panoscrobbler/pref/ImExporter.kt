@@ -3,6 +3,7 @@ package dev.etorix.panoscrobbler.pref
 import dev.etorix.panoscrobbler.BuildKonfig
 import dev.etorix.panoscrobbler.db.ArtistWithDelimiters
 import dev.etorix.panoscrobbler.db.BlockedMetadata
+import dev.etorix.panoscrobbler.db.BlockedMetadataDao.Companion.insertLowerCase
 import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.db.RegexEdit
 import dev.etorix.panoscrobbler.db.RegexEditsDao.Companion.import
@@ -212,14 +213,14 @@ class ImExporter {
                 if (ImportTypes.simple_edits in importTypes)
                     exportData.simple_edits?.let { db.getSimpleEditsDao().insert(it) }
                 if (ImportTypes.blocked_metadata in importTypes)
-                    exportData.blocked_metadata?.let { db.getBlockedMetadataDao().insert(it) }
+                    exportData.blocked_metadata?.let { db.getBlockedMetadataDao().insertLowerCase(it) }
             }
 
             WriteMode.keep_existing -> {
                 if (ImportTypes.simple_edits in importTypes)
                     exportData.simple_edits?.let { db.getSimpleEditsDao().insertIgnore(it) }
                 if (ImportTypes.blocked_metadata in importTypes)
-                    exportData.blocked_metadata?.let { db.getBlockedMetadataDao().insertIgnore(it) }
+                    exportData.blocked_metadata?.let { db.getBlockedMetadataDao().insertLowerCase(it, ignore = true) }
             }
         }
 

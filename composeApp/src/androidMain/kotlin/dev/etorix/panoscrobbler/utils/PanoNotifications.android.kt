@@ -85,8 +85,6 @@ actual object PanoNotifications {
             Stuff.MANUFACTURER_TRANSSION,
             Stuff.MANUFACTURER_INFINIX,
         )
-                || Build.VERSION.SDK_INT == 37 && Build.getMinorSdkVersion(Build.VERSION.SDK_INT_FULL) >= 2
-                || Build.VERSION.SDK_INT > 37
                 || PlatformStuff.isTv
     }
 
@@ -159,7 +157,6 @@ actual object PanoNotifications {
             hash = event.hash,
             notiKey = event.notiKey,
             scrobbleData = event.scrobbleData,
-            msid = event.msid,
             loved = !event.userLoved
         )
 
@@ -588,7 +585,7 @@ actual object PanoNotifications {
             if (newFirst != null) {
                 // Cancel the tagged notification for the newly promoted key,
                 // then re-post it to the FGS slot (no tag)
-                val (newFirstKey, newFirstNb) = newFirst
+                val [newFirstKey, newFirstNb] = newFirst
                 notificationManager.cancel(newFirstKey, NOTI_ID)
 
                 val n = newFirstNb.setChannelIdCompat(Stuff.CHANNEL_NOTI_FGS).build()
@@ -651,13 +648,12 @@ actual object PanoNotifications {
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 putExtra(Settings.EXTRA_CHANNEL_ID, Stuff.CHANNEL_NOTI_FGS)
             }
-            val pendingIntent =
-                PendingIntent.getActivity(
-                    context,
-                    100,
-                    intent,
-                    AndroidStuff.updateCurrentOrImmutable
-                )
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                100,
+                intent,
+                AndroidStuff.updateCurrentOrImmutable
+            )
             nb.setContentIntent(pendingIntent)
             nb.setContentTitle(
                 context.getString(R.string.scrobbler_on)

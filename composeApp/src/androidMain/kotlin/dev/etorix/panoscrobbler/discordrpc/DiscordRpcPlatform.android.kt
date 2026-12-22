@@ -1,5 +1,6 @@
 package dev.etorix.panoscrobbler.discordrpc
 
+import android.content.Intent
 import dev.etorix.panoscrobbler.utils.AndroidStuff
 import dev.etorix.panoscrobbler.utils.Stuff
 
@@ -8,8 +9,22 @@ actual object DiscordRpcPlatform {
     private val discordRpc = DiscordRpcAndroid(
         context = AndroidStuff.applicationContext,
         applicationId = Stuff.DISCORD_CLIENT_ID.toLong(),
-        json = Stuff.myJson
+        json = Stuff.myJson,
     )
+
+
+    actual fun findDiscordRpcPackages(): List<String> =
+        AndroidStuff.applicationContext
+            .packageManager
+            .queryIntentServices(Intent(DiscordRpcAndroid.ACTION), 0)
+            .map { it.serviceInfo.packageName }
+            .distinct()
+            .sortedWith(
+                compareBy<String> {
+                    Stuff.PACKAGE_DISCORD.indexOf(it).takeIf { i -> i >= 0 } ?: Int.MAX_VALUE
+                }
+                    .thenBy { it }
+            )
 
     /**
      * Activity: true only once Discord acknowledged it. While the backoff gate in [DiscordRpcAndroid]
@@ -20,7 +35,7 @@ actual object DiscordRpcPlatform {
         return when (activity) {
             is DiscordActivity.Activity -> {
                 val now = System.currentTimeMillis()
-                val (startTimeMillis, endTimeMillis) = activity.timestampsMillis(now)
+                val [startTimeMillis, endTimeMillis] = activity.timestampsMillis(now)
 
                 discordRpc.setActivity(
                     name = activity.name,
@@ -35,6 +50,7 @@ actual object DiscordRpcPlatform {
                     statusLine = activity.statusLine,
                     buttonText = activity.buttonText,
                     buttonUrl = activity.buttonUrl,
+                    packageName = activity.appId,
                 )
             }
 

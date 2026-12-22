@@ -12,18 +12,14 @@ import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
-import dev.etorix.panoscrobbler.BuildKonfig
 import dev.etorix.panoscrobbler.MasterSwitchQS
 import dev.etorix.panoscrobbler.R
 import dev.etorix.panoscrobbler.ui.PanoSnackbarVisuals
 import dev.etorix.panoscrobbler.utils.AndroidStuff
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff
-import dev.etorix.panoscrobbler.utils.VariantStuff
 import dev.etorix.panoscrobbler.widget.ChartsWidgetConfigActivity
 import dev.etorix.panoscrobbler.widget.ChartsWidgetProvider
-import dev.etorix.panoscrobbler.work.CommonWorkProgress
-import dev.etorix.panoscrobbler.work.UpdaterWork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -33,9 +29,7 @@ import pano_scrobbler.composeapp.generated.resources.persistent_noti_fgs
 import pano_scrobbler.composeapp.generated.resources.persistent_noti_hide
 import pano_scrobbler.composeapp.generated.resources.pref_master_qs_add
 import pano_scrobbler.composeapp.generated.resources.pref_master_qs_already_addded
-import pano_scrobbler.composeapp.generated.resources.pref_check_updates
 import pano_scrobbler.composeapp.generated.resources.pref_noti
-import pano_scrobbler.composeapp.generated.resources.pref_notify_updates
 import pano_scrobbler.composeapp.generated.resources.pref_widget_charts
 import pano_scrobbler.composeapp.generated.resources.scrobbler_off
 import pano_scrobbler.composeapp.generated.resources.scrobbler_on
@@ -122,6 +116,26 @@ actual object PlatformSpecificPrefs {
 
     actual fun prefNotifications(filteredItem: FilteredItem) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !PlatformStuff.isTv) {
+            if (AndroidStuff.mandatoryPersistentNoti) {
+                filteredItem(
+                    "persistent_notification_a17",
+                    Res.string.show_persistent_noti,
+                    null
+                ) { title ->
+                    val context = LocalContext.current
+                    TextPref(
+                        text = title,
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, Stuff.CHANNEL_NOTI_FGS)
+
+                            context.startActivity(intent)
+                        }
+                    )
+                }
+            }
+
             filteredItem("notifications", Res.string.pref_noti, null) { title ->
                 val context = LocalContext.current
                 TextPref(
@@ -135,7 +149,7 @@ actual object PlatformSpecificPrefs {
     }
 
     actual fun prefPersistentNotification(filteredItem: FilteredItem, notiPersistent: Boolean) {
-        if (!PlatformStuff.isTv) {
+        if (!PlatformStuff.isTv && !AndroidStuff.mandatoryPersistentNoti) {
             filteredItem(
                 "persistent_notification",
                 Res.string.persistent_noti_fgs,
@@ -158,10 +172,7 @@ actual object PlatformSpecificPrefs {
 
     actual fun prefAddToAppLauncher(filteredItem: FilteredItem) {}
 
-    actual fun tidalSteelSeries(filteredItem: FilteredItem, enabled: Boolean) {
-    }
-
-    actual fun deezerApi(filteredItem: FilteredItem, enabled: Boolean) {
+    actual fun prefDeezerApi(filteredItem: FilteredItem, enabled: Boolean) {
     }
 
     actual fun onPrefScrobblerToggled(
@@ -175,43 +186,6 @@ actual object PlatformSpecificPrefs {
         }
     }
 
-    actual fun updateCheck(
-        filteredItem: FilteredItem, enabled: Boolean,
-        updateProgress: CommonWorkProgress?
-    ) {
-        val updatesAvailable = BuildKonfig.UPDATES_AVAILABLE && VariantStuff.githubApiUrl != null
-        val showAutoUpdatePref = !PlatformStuff.isTv && (updatesAvailable || !BuildKonfig.UPDATES_AVAILABLE)
-        val showManualUpdatePref = updatesAvailable || showAutoUpdatePref
-
-        if (showAutoUpdatePref) {
-            filteredItem(MainPrefs::autoUpdates.name, Res.string.pref_notify_updates, null) { title ->
-                SwitchPref(
-                    text = title,
-                    value = updatesAvailable && enabled,
-                    enabled = updatesAvailable,
-                    copyToSave = {
-                        if (it)
-                            UpdaterWork.schedule(true)
-                        else
-                            UpdaterWork.cancel()
-
-                        copy(autoUpdates = it)
-                    }
-                )
-            }
-        }
-
-        if (showManualUpdatePref) {
-            filteredItem("check_for_updates", Res.string.pref_check_updates, null) { title ->
-                TextPref(
-                    text = if (updatesAvailable) updateProgress?.message ?: title else title,
-                    enabled = updatesAvailable && updateProgress == null,
-                    onClick = {
-                        if (updateProgress == null)
-                            UpdaterWork.schedule(true)
-                    }
-                )
-            }
-        }
+    actual fun prefDesktopTouch(filteredItem: FilteredItem, enabled: Boolean) {
     }
 }

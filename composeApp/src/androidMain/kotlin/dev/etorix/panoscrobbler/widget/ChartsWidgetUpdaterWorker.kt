@@ -55,7 +55,7 @@ class ChartsWidgetUpdaterWorker(appContext: Context, workerParams: WorkerParamet
     CoroutineWorker(appContext, workerParams) {
 
     private val specificWidgetIds = inputData.getInt(WIDGET_ID, -1)
-        .let { if (it != -1) intArrayOf(it) else null }
+        .let { if (it != -1) setOf(it) else null }
 
     private val workName = inputData.getString(WORK_NAME_KEY)!!
 
@@ -91,22 +91,25 @@ class ChartsWidgetUpdaterWorker(appContext: Context, workerParams: WorkerParamet
         }
 
         val appWidgetManager = AppWidgetManager.getInstance(applicationContext)
+        val allWidgetIds = appWidgetManager.getAppWidgetIds(
+            ComponentName(
+                applicationContext,
+                ChartsWidgetProvider::class.java
+            )
+        ).toSet()
 
         val appWidgetIds = specificWidgetIds
             ?: if (workName == NAME_IMAGE_FETCH) {
                 val widgetIds = pendingWidgetIds.toSet()
                 pendingWidgetIds.removeAll(widgetIds)
-                widgetIds.toIntArray()
+                widgetIds intersect allWidgetIds
             } else {
-                appWidgetManager.getAppWidgetIds(
-                    ComponentName(
-                        applicationContext,
-                        ChartsWidgetProvider::class.java
-                    )
-                )
+                allWidgetIds
             }
 
-        val widgetPrefs = AndroidStuff.widgetPrefs.data.first()
+        val widgetPrefs = AndroidStuff.widgetPrefs.updateData {
+            prunedWidgetPrefs(it, allWidgetIds) ?: it
+        }
         val firstDayOfWeek = PlatformStuff.mainPrefs.data.map { it.firstDayOfWeek }.first()
 
         if (appWidgetIds.isEmpty()) {
@@ -128,7 +131,7 @@ class ChartsWidgetUpdaterWorker(appContext: Context, workerParams: WorkerParamet
             pendingWidgetItems.removeAll(keyToWidgetItems)
 
             val keysToWidgetItemsToCachedImage = keyToWidgetItems
-                .mapNotNull { (key, item) ->
+                .mapNotNull { [key, item] ->
                     val tab = key.tab ?: return@mapNotNull null
 
                     val cachedImage = cachedImagePath(
@@ -143,9 +146,9 @@ class ChartsWidgetUpdaterWorker(appContext: Context, workerParams: WorkerParamet
             AndroidStuff.widgetPrefs.updateData {
                 val chartsData = it.chartsData.toMutableMap()
 
-                keysToWidgetItemsToCachedImage.forEach { (key, tripleList) ->
+                keysToWidgetItemsToCachedImage.forEach { [key, tripleList] ->
 
-                    val m = tripleList.associate { (_, item, cachedImage) ->
+                    val m = tripleList.associate { [_, item, cachedImage] ->
                         Pair(item.title, item.subtitle) to cachedImage
                     }
 
@@ -165,14 +168,14 @@ class ChartsWidgetUpdaterWorker(appContext: Context, workerParams: WorkerParamet
                 it.copy(chartsData = chartsData)
             }
 
-            ChartsListUtils.updateWidgets(appWidgetIds)
+            ChartsListUtils.updateWidgets(appWidgetIds.toIntArray())
 
             return Result.success()
         }
 
         widgetPrefs.widgets
             .filterKeys { id -> id in appWidgetIds }
-            .forEach { (id, pref) ->
+            .forEach { [id, pref] ->
                 dataKeyToIds.getOrPut(pref.dataKey) { mutableListOf() }.add(id)
             }
 
@@ -180,7 +183,7 @@ class ChartsWidgetUpdaterWorker(appContext: Context, workerParams: WorkerParamet
         dataKeyToIds
             .asSequence()
             .take(6)
-            .forEach { (dataKey, ids) ->
+            .forEach { [dataKey, ids] ->
                 val timePeriod = dataKey.period?.toTimePeriod(firstDayOfWeek) ?: return@forEach
                 val cal = Calendar.getInstance()
                 cal.setMidnight()
@@ -287,17 +290,29 @@ class ChartsWidgetUpdaterWorker(appContext: Context, workerParams: WorkerParamet
             Result.success()
     }
 
+    private fun prunedWidgetPrefs(existingPrefs: WidgetPrefs, widgetIds: Set<Int>): WidgetPrefs? {
+        val widgets = existingPrefs.widgets.filterKeys { it in widgetIds }
+
+        return if (widgets.size == existingPrefs.widgets.size)
+            null
+        else
+            existingPrefs.copy(widgets = widgets)
+    }
+
     private suspend fun cachedImagePath(
         accountType: AccountType,
         entry: MusicEntry,
         allowNetwork: Boolean
     ): String? {
         if (entry !is Artist) {
+            val altMetadataSource =
+                PlatformStuff.mainPrefs.data.map { it.altMetadataSourceP }.first()
             val req = MusicEntryImageReq(
                 musicEntry = entry,
                 accountType = accountType,
                 fetchAlbumInfoIfMissing = true,
-                allowNetwork = allowNetwork
+                allowNetwork = allowNetwork,
+                altMetadataSource = altMetadataSource,
             )
 
             val fetchedImageUrls = PanoImageLoader.resolveImageUrls(req)

@@ -1,7 +1,5 @@
 package dev.etorix.panoscrobbler.pref
 
-import dev.etorix.panoscrobbler.work.CommonWorkProgress
-
 expect object PlatformSpecificPrefs {
     fun prefNotifications(filteredItem: FilteredItem)
 
@@ -15,13 +13,6 @@ expect object PlatformSpecificPrefs {
 
     fun prefAutostart(filteredItem: FilteredItem)
     fun prefAddToAppLauncher(filteredItem: FilteredItem)
-    fun tidalSteelSeries(filteredItem: FilteredItem, enabled: Boolean)
-
-    fun deezerApi(filteredItem: FilteredItem, enabled: Boolean)
-
-    fun updateCheck(
-        filteredItem: FilteredItem,
-        enabled: Boolean,
-        updateProgress: CommonWorkProgress?
-    )
+    fun prefDeezerApi(filteredItem: FilteredItem, enabled: Boolean)
+    fun prefDesktopTouch(filteredItem: FilteredItem, enabled: Boolean)
 }

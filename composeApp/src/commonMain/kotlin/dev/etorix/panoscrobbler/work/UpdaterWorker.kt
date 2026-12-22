@@ -3,7 +3,6 @@ package dev.etorix.panoscrobbler.work
 import dev.etorix.panoscrobbler.BuildKonfig
 import dev.etorix.panoscrobbler.api.github.Github
 import dev.etorix.panoscrobbler.api.github.GithubReleases
-import dev.etorix.panoscrobbler.updates.doAfterUpdateCheck
 import dev.etorix.panoscrobbler.utils.PanoNotifications
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff
@@ -25,7 +24,6 @@ class UpdaterWorker(
 ) : CommonWorker {
     override suspend fun doWork(): CommonWorkerResult {
         val url = VariantStuff.githubApiUrl
-        val mainPrefs = PlatformStuff.mainPrefs
         if (url == null) {
             return CommonWorkerResult.Failure("Update check disabled")
         }
@@ -56,7 +54,7 @@ class UpdaterWorker(
         val latestRelease: Result<GithubReleases> = Github.getLatestRelease(url)
 
         latestRelease.onSuccess { release ->
-            mainPrefs.updateData { it.copy(lastUpdateCheckTime = System.currentTimeMillis()) }
+            PlatformStuff.mainPrefs.updateData { it.copy(lastUpdateCheckTime = System.currentTimeMillis()) }
 
             if (release.versionCode > BuildKonfig.VER_CODE || MOCK) {
                 val updatingMessage = if (PlatformStuff.isDesktop)
@@ -66,7 +64,7 @@ class UpdaterWorker(
 
                 setProgress(CommonWorkProgress(updatingMessage, 0.2f))
 
-                val updateAction = doAfterUpdateCheck(release)
+                val updateAction = UpdaterWork.doAfterUpdateCheck(release)
 
                 if (updateAction != null) {
                     PanoNotifications.notifyUpdater(updateAction)
@@ -89,7 +87,7 @@ class UpdaterWorker(
         delay(1.seconds)
 
         // do not schedule another update if already updated, but not restarted yet
-        if (Stuff.globalUpdateAction.value == null && mainPrefs.data.first().autoUpdates)
+        if (Stuff.globalUpdateAction.value == null && PlatformStuff.mainPrefs.data.first().autoUpdates)
             UpdaterWork.schedule(false)
 
         return if (latestRelease.isSuccess)

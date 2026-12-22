@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.jetbrains.compose.resources.getString
@@ -61,6 +60,7 @@ class FriendsVM(user: UserCached, private val showPinned: Boolean) : ViewModel()
 
     private val _lastFriendsRefreshTime = MutableStateFlow<Long?>(null)
     val lastFriendsRefreshTime = _lastFriendsRefreshTime.asStateFlow()
+    private var pinnedFriendsUpdated = false
 
     val friends = Pager(
         config = PagingConfig(
@@ -81,6 +81,13 @@ class FriendsVM(user: UserCached, private val showPinned: Boolean) : ViewModel()
         .combine(pinnedFriends.filterNotNull()) { pagingData, pinnedFriends ->
             val keysTillNow = pinnedFriends.map { it.name }.toMutableSet()
 
+            if (!pinnedFriendsUpdated && showPinned && pinnedFriends.isNotEmpty()) {
+                pinnedFriendsUpdated = true
+                viewModelScope.launch {
+                    updatePins(pinnedFriends)
+                }
+            }
+
             pagingData.filter {
                 val key = it.name
                 val keep = key !in keysTillNow
@@ -93,12 +100,6 @@ class FriendsVM(user: UserCached, private val showPinned: Boolean) : ViewModel()
     private var loadedInitialCachedVersion = false
     private val _sortedFriends = MutableStateFlow<List<UserCached>?>(null)
     val sortedFriends = _sortedFriends.asStateFlow()
-
-    init {
-        viewModelScope.launch {
-            refreshPins()
-        }
-    }
 
     suspend fun loadFriendsRecents(username: String) {
         if (friendsExtraDataMap.value[username]?.errorMessage != null) return
@@ -217,32 +218,34 @@ class FriendsVM(user: UserCached, private val showPinned: Boolean) : ViewModel()
         }
     }
 
-    private suspend fun refreshPins() {
-        val pinnedFriends = pinnedFriends.value ?: return
+    private suspend fun updatePins(
+        pinnedFriends: List<UserCached>,
+    ) {
+        if (!showPinned) return
 
-        supervisorScope {
-            val lastfmSession =
-                Scrobblables.current as? LastFm
-                    ?: return@supervisorScope
-            var modifiedCount = 0
-            val now = System.currentTimeMillis()
-            val newPinnedFriends = pinnedFriends
-                .filter { now - it.lastUpdated > Stuff.PINNED_FRIENDS_CACHE_TIME }
-                .mapConcurrently(2) { userSerializable ->
+        val lastfmSession = Scrobblables.current as? LastFm ?: return
+        val now = System.currentTimeMillis()
 
-                    lastfmSession.userGetInfo(userSerializable.name)
-                        .map { user ->
-                            modifiedCount++
-                            user.toUserCached()
-                        }.getOrDefault(userSerializable)
+        val refreshedByName = pinnedFriends
+            .filter { now - it.lastUpdated > Stuff.PINNED_FRIENDS_CACHE_TIME }
+            .mapConcurrently(2) { userSerializable ->
+                lastfmSession.userGetInfo(userSerializable.name)
+                    .map { user -> user.toUserCached(order = userSerializable.order) }
+                    .getOrNull()
+            }
+            .filterNotNull()
+            .associateBy { it.name }
+
+        if (refreshedByName.isNotEmpty()) {
+            mainPrefs.updateData { prefs ->
+                val currentPinned = prefs.pinnedFriends[prefs.currentAccountType].orEmpty()
+                val updatedPinned = currentPinned.map { existing ->
+                    refreshedByName[existing.name]?.copy(order = existing.order) ?: existing
                 }
 
-            if (modifiedCount > 0) {
-                mainPrefs.updateData {
-                    it.copy(
-                        pinnedFriends = it.pinnedFriends + (it.currentAccountType to newPinnedFriends)
-                    )
-                }
+                prefs.copy(
+                    pinnedFriends = prefs.pinnedFriends + (prefs.currentAccountType to updatedPinned)
+                )
             }
         }
     }

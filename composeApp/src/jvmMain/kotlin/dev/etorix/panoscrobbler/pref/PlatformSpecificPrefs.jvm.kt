@@ -2,10 +2,9 @@ package dev.etorix.panoscrobbler.pref
 
 import dev.etorix.panoscrobbler.PanoNativeComponents
 import dev.etorix.panoscrobbler.ui.PanoSnackbarVisuals
+import dev.etorix.panoscrobbler.ui.TouchDragHook
 import dev.etorix.panoscrobbler.utils.DesktopStuff
 import dev.etorix.panoscrobbler.utils.Stuff
-import dev.etorix.panoscrobbler.work.CommonWorkProgress
-import dev.etorix.panoscrobbler.work.UpdaterWork
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.add_to_app_launcher
@@ -14,12 +13,9 @@ import pano_scrobbler.composeapp.generated.resources.disable
 import pano_scrobbler.composeapp.generated.resources.done
 import pano_scrobbler.composeapp.generated.resources.enable
 import pano_scrobbler.composeapp.generated.resources.linux_install_icons
-import pano_scrobbler.composeapp.generated.resources.pref_check_updates
 import pano_scrobbler.composeapp.generated.resources.pref_fetch_missing_album
-import pano_scrobbler.composeapp.generated.resources.pref_notify_updates
 import pano_scrobbler.composeapp.generated.resources.run_on_start
-import pano_scrobbler.composeapp.generated.resources.tidal
-import pano_scrobbler.composeapp.generated.resources.tidal_steelseries
+import pano_scrobbler.composeapp.generated.resources.touchscreen_mode
 import pano_scrobbler.composeapp.generated.resources.when_using
 
 actual object PlatformSpecificPrefs {
@@ -88,27 +84,7 @@ actual object PlatformSpecificPrefs {
         }
     }
 
-    actual fun tidalSteelSeries(filteredItem: FilteredItem, enabled: Boolean) {
-        if (DesktopStuff.IS_WINDOWS) {
-            filteredItem(
-                "tidal_steelseries",
-                Res.string.pref_fetch_missing_album,
-                Res.string.tidal_steelseries
-            ) { title ->
-                SwitchPref(
-                    text = title,
-                    summary = stringResource(
-                        Res.string.when_using,
-                        stringResource(Res.string.tidal)
-                    ),
-                    value = enabled,
-                    copyToSave = { copy(tidalSteelSeriesApi = it) }
-                )
-            }
-        }
-    }
-
-    actual fun deezerApi(filteredItem: FilteredItem, enabled: Boolean) {
+    actual fun prefDeezerApi(filteredItem: FilteredItem, enabled: Boolean) {
         if (DesktopStuff.IS_WINDOWS) {
             filteredItem(
                 "deezer",
@@ -133,41 +109,16 @@ actual object PlatformSpecificPrefs {
     ) {
     }
 
-    actual fun updateCheck(
-        filteredItem: FilteredItem,
-        enabled: Boolean,
-        updateProgress: CommonWorkProgress?
-    ) {
-        if (!DesktopStuff.noUpdateCheck) {
-            filteredItem(
-                MainPrefs::autoUpdates.name,
-                Res.string.pref_notify_updates,
-                null
-            ) { title ->
-                SwitchPref(
-                    text = title,
-                    value = enabled,
-                    copyToSave = {
-                        if (!it)
-                            UpdaterWork.cancel()
-                        else
-                            UpdaterWork.schedule(true)
-
-                        copy(autoUpdates = it)
-                    }
-                )
-            }
-
-            filteredItem("check_for_updates", Res.string.pref_check_updates, null) { title ->
-                TextPref(
-                    text = updateProgress?.message ?: title,
-                    enabled = updateProgress == null,
-                    onClick = {
-                        if (updateProgress == null)
-                            UpdaterWork.schedule(true)
-                    }
-                )
-            }
+    actual fun prefDesktopTouch(filteredItem: FilteredItem, enabled: Boolean) {
+        filteredItem("touch_mode", Res.string.touchscreen_mode, null) { title ->
+            SwitchPref(
+                text = title,
+                value = enabled,
+                copyToSave = {
+                    TouchDragHook.touchMode = it
+                    copy(desktopTouchMode = it)
+                }
+            )
         }
     }
 }

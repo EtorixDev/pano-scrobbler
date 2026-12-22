@@ -20,7 +20,6 @@ import dev.etorix.panoscrobbler.utils.MetadataUtils
 import dev.etorix.panoscrobbler.utils.PanoNotifications
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff
-import dev.etorix.panoscrobbler.utils.VariantStuff
 import dev.etorix.panoscrobbler.utils.applyAndroidLocaleLegacy
 import dev.etorix.panoscrobbler.utils.getStringInDeviceLocale
 import kotlinx.coroutines.CoroutineScope
@@ -109,15 +108,18 @@ class NLService : NotificationListenerService() {
         }
 
         coroutineScope.launch {
-            PlatformStuff.mainPrefs.data.map { it.notiPersistent }
-                .distinctUntilChanged()
-                .collect { notiPersistent ->
-                    if (notiPersistent) {
-                        PanoNotifications.startFgs(this@NLService)
-                    } else {
-                        PanoNotifications.stopFgs(this@NLService)
+            if (AndroidStuff.mandatoryPersistentNoti)
+                PanoNotifications.startFgs(this@NLService)
+            else
+                PlatformStuff.mainPrefs.data.map { it.notiPersistent }
+                    .distinctUntilChanged()
+                    .collect { notiPersistent ->
+                        if (notiPersistent) {
+                            PanoNotifications.startFgs(this@NLService)
+                        } else {
+                            PanoNotifications.stopFgs(this@NLService)
+                        }
                     }
-                }
         }
 
         val sessManager = getSystemService(MediaSessionManager::class.java)!!
@@ -140,7 +142,7 @@ class NLService : NotificationListenerService() {
                 )
             )
         } catch (exception: SecurityException) {
-            Logger.w(exception) { "Failed to start media controller" }
+            Logger.e(exception) { "Failed to start media controller" }
             // Try to unregister it, just in case.
             try {
                 sessManager.removeOnActiveSessionsChangedListener(sessListener!!)
@@ -164,8 +166,7 @@ class NLService : NotificationListenerService() {
             listenForPlayingTrackEvents(scrobbleQueue, sessListener!!)
         }
 
-        if (VariantStuff.isNonPlay)
-            DiscordRpc.start()
+        DiscordRpc.start()
 
         Logger.i { "init" }
     }
@@ -255,7 +256,7 @@ class NLService : NotificationListenerService() {
                     )
 
                     if (artistTitlePair != null) {
-                        val (artist, title) = artistTitlePair
+                        val [artist, title] = artistTitlePair
                         ScrobbleData(
                             artist = artist,
                             track = title,
@@ -346,7 +347,6 @@ class NLService : NotificationListenerService() {
             trackNumber = 0,
             durationMillis = scrobbleData.duration ?: 0L,
             normalizedUrlHost = null,
-            artUrl = null,
             extraTags = emptyMap(),
             setPlayStartTime = false,
         )

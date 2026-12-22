@@ -422,6 +422,14 @@ object PanoNavGraph {
             )
         }
 
+        entry<PanoRoute.LoginTeal> { route ->
+            onSetTitleString(route, accountTypeLabel(AccountType.TEALFM))
+            dev.etorix.panoscrobbler.onboarding.TealLoginScreen(
+                onDone = goBack,
+                modifier = Modifier.navScrollableColumn()
+            )
+        }
+
         entry<PanoRoute.LoginPleroma> { route ->
             onSetTitleRes(route, Res.string.pleroma)
 

@@ -45,6 +45,8 @@ Notes:
 
 ---
 
+## [Features](#features) • [FAQ](faq.md) • [Privacy](privacy-policy.md) • [Compiling](instructions.md)
+
 <img src="desktop-screenshots/1-scrobbles-desktop.jpg" alt="scrobbles screen on desktop" width="250"/> <img src="desktop-screenshots/2-charts-desktop.jpg" alt="charts screen on desktop" width="250"/>
 
 <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-friends-mobile.jpg" alt="friends screen on mobile" width="150"/> <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-details-mobile.jpg" alt="details screen on mobile" width="150"/>
@@ -55,7 +57,8 @@ Notes:
 
 [![Download installer for x64 from GitHub](img/github-exe-x64.svg)](https://github.com/EtorixDev/pano-scrobbler/releases/latest/download/pano-scrobbler-etd-windows-x64.exe)
 
-Windows releases are unsigned, so a SmartScreen warning about "Unknown Publisher" is normal.
+Windows releases are unsigned, so a SmartScreen or Smart App Control warning about "Unknown
+Publisher" is normal.
 
 ### Linux:
 
@@ -65,10 +68,11 @@ Windows releases are unsigned, so a SmartScreen warning about "Unknown Publisher
 [![Download tar.zst for x64 from GitHub](img/github-tar-zst-x64.svg)](https://github.com/EtorixDev/pano-scrobbler/releases/latest/download/pano-scrobbler-etd-linux-x64.tar.zst)
 [![Download tar.zst for arm64 from GitHub](img/github-tar-zst-arm64.svg)](https://github.com/EtorixDev/pano-scrobbler/releases/latest/download/pano-scrobbler-etd-linux-arm64.tar.zst)
 
-The AppImage runs anywhere, requires no installation, has **automatic updates** and can optionally
-add itself to the **application launcher** for convenience. Just make it executable before running:
+The AppImage runs on modern distros, requires no installation, has **automatic updates** and can
+optionally add itself to the **application launcher** for convenience. Just make it executable
+before running:
 
-```
+```sh
 chmod +x pano-scrobbler-etd-linux-*.AppImage
 ```
 
@@ -76,14 +80,12 @@ chmod +x pano-scrobbler-etd-linux-*.AppImage
 
 [![Download APK from GitHub](img/github-apk.svg)](https://github.com/EtorixDev/pano-scrobbler/releases)
 
-## [FAQ](faq.md) • [Privacy](privacy-policy.md) • [Compiling](instructions.md)
-
 ## Features:
 
 ### For all platforms (Windows, Linux, Android, Android TV):
 
 - No ads ever
-- Scrobbles to Lastfm, Librefm, ListenBrainz, Pleroma and other compatible services
+- Scrobbles to Lastfm, Libre.fm, ListenBrainz, Teal.fm, Pleroma and other compatible services
 - View song, album, artist, album artist, and tag details
 - View scrobbles from a specific time, such as last year or last month
 - Extract or fix metadata such as "Remastered" with regex pattern edits
@@ -101,6 +103,7 @@ chmod +x pano-scrobbler-etd-linux-*.AppImage
 
 ### For desktop and Android (except TV):
 
+- Customizable Discord Rich Presence
 - Scrobble to a CSV or JSONL file locally
 - Interactive notification - view song info, edit, love, cancel, or block songs directly from the notification
 - Collage generator
@@ -115,16 +118,11 @@ chmod +x pano-scrobbler-etd-linux-*.AppImage
 - Charts as a customizable home-screen widget
 - Get your top scrobbles digests as a notification at the end of every week, month and year
 
-### Desktop only:
-
-- Customizable Discord Rich Presence
-
 ## Credits
 
 - YouTube title parser from [Web Scrobbler](https://github.com/web-scrobbler/web-scrobbler) and [Metadata Filter](https://github.com/web-scrobbler/metadata-filter)
 - Icons from [pictogrammers.com](https://pictogrammers.com) and [Material Symbols](https://fonts.google.com/icons)
 - Genres filter from [everynoise.com](https://everynoise.com)
-- Tidal SteelSeries Integration from [TidalRPC](https://github.com/BitesizedLion/TidalRPC)
 - Artists list from [MusicBrainz](https://musicbrainz.org)
 
 Thanks to the amazing [translators](composeApp/src/commonMain/composeResources/files/crowdin_members.txt) and everyone who reported bugs and helped me with this project.

@@ -2,6 +2,7 @@ package dev.etorix.panoscrobbler.fork
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import dev.etorix.panoscrobbler.api.MetadataLookupEntity
 import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.utils.DesktopStuff
 import dev.etorix.panoscrobbler.utils.PlatformStuff
@@ -60,6 +61,10 @@ object ForkDatabaseMigrationScenario {
                                 "(event, services, lastFailedTimestamp, artist, track, timestamp) " +
                                 "VALUES ('scrobble', 1, 1704000000000, 'Artist', 'Queued Before Upgrade', 1703999900000)"
                     )
+                    connection.execSQL(
+                        "INSERT INTO customSpotifyMappings (artist, album, spotifyId, fileUri) " +
+                                "VALUES ('Migrated Artist', 'Migrated Album', 'sp-123', NULL)"
+                    )
                 }
 
                 val db = PanoDb.db
@@ -68,6 +73,11 @@ object ForkDatabaseMigrationScenario {
                 assertEquals("Queued Before Upgrade", retained.scrobbleData.track)
                 assertEquals(1703999900000L, retained.scrobbleData.timestamp)
                 assertEquals(emptyMap(), retained.scrobbleData.extraTags)
+
+                val migratedMapping = db.getCustomMetadataMappingsDao()
+                    .searchAlbum("Migrated Artist", "Migrated Album")
+                assertEquals("sp-123", migratedMapping?.path)
+                assertEquals(MetadataLookupEntity.Source.spotify.name, migratedMapping?.source)
 
                 val tags = mapOf("org.musicbrainz.MUSICBRAINZ_TRACKID" to "recording-one")
                 dao.insertIgnore(

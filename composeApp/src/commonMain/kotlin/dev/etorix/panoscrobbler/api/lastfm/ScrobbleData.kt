@@ -3,8 +3,11 @@ package dev.etorix.panoscrobbler.api.lastfm
 import androidx.annotation.Keep
 import androidx.room3.ColumnInfo
 import androidx.room3.ColumnTypeConverters
+import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainzMbidResolver
 import dev.etorix.panoscrobbler.db.StringMapTypeConverter
 import kotlinx.serialization.Serializable
+
+internal const val FULL_ARTIST_CREDIT_TAG = "dev.etorix.panoscrobbler.full_artist_credit"
 
 @Keep
 @Serializable
@@ -58,4 +61,20 @@ data class ScrobbleData(
         album = album?.trim()?.ifEmpty { null },
         albumArtist = albumArtist?.trim()?.ifEmpty { null },
     )
+
+    companion object {
+        fun fromTrack(track: Track) = ScrobbleData(
+            artist = track.artist.name,
+            track = track.name,
+            album = track.album?.name,
+            timestamp = track.date ?: System.currentTimeMillis(),
+            albumArtist = track.album?.artist?.name,
+            duration = track.duration,
+            appId = null,
+            extraTags = buildMap {
+                track.mbid?.let { put(ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID, it) }
+                track.msid?.let { put(ListenBrainzMbidResolver.RECORDING_MSID, it) }
+            }
+        )
+    }
 }

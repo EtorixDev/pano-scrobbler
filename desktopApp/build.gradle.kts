@@ -2,6 +2,12 @@ import com.mikepenz.aboutlibraries.plugin.DuplicateMode
 import com.mikepenz.aboutlibraries.plugin.StrictMode
 import org.gradle.kotlin.dsl.support.serviceOf
 import org.jetbrains.compose.reload.gradle.ComposeHotRun
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -196,6 +202,77 @@ kotlin.sourceSets.getByName("main").resources.srcDir(
         // points to: generated/reachability-metadata/
     }
 )
+abstract class PatchComposeStylusTask : DefaultTask() {
+    @get:Classpath
+    abstract val classpath: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun patch() {
+        val entry = "androidx/compose/ui/scene/ComposeSceneMediator_desktopKt.class"
+        val hook = "dev/etorix/panoscrobbler/ui/TouchDragHook"
+        val companion = "androidx/compose/ui/input/pointer/PointerType\$Companion"
+        outputDir.get().asFile.deleteRecursively()
+
+        val bytes = classpath.files.firstNotNullOfOrNull { f ->
+            if (!f.isFile || f.extension != "jar") null
+            else ZipFile(f).use { z -> z.getEntry(entry)?.let { z.getInputStream(it).readBytes() } }
+        } ?: throw GradleException("$entry not found on runtimeClasspath")
+
+        var replaced = 0
+        val writer = ClassWriter(ClassWriter.COMPUTE_MAXS)
+        ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9, writer) {
+            override fun visitMethod(
+                access: Int, name: String, desc: String, sig: String?, ex: Array<String>?
+            ): MethodVisitor {
+                val mv = super.visitMethod(access, name, desc, sig, ex)
+                // private fun ComposeScene.onMouseEvent(position, event); not onMouseWheelEvent
+                if (!name.startsWith("onMouseEvent") ||
+                    !desc.endsWith("Ljava/awt/event/MouseEvent;)V")
+                ) return mv
+                return object : MethodVisitor(Opcodes.ASM9, mv) {
+                    override fun visitMethodInsn(
+                        op: Int, owner: String, n: String, d: String, itf: Boolean
+                    ) {
+                        if (op == Opcodes.INVOKEVIRTUAL && owner == companion &&
+                            n.startsWith("getMouse") && d == "()I"
+                        ) {
+                            super.visitInsn(Opcodes.POP) // drop the Companion receiver
+                            super.visitMethodInsn(
+                                Opcodes.INVOKESTATIC, hook, "pointerType", "()I", false
+                            )
+                            replaced++
+                        } else {
+                            super.visitMethodInsn(op, owner, n, d, itf)
+                        }
+                    }
+                }
+            }
+        }, 0)
+
+        check(replaced == 1) {
+            "Expected 1 PointerType.Mouse use in onMouseEvent, found $replaced. " +
+                    "Inspect with: javap -c -p ComposeSceneMediator_desktopKt"
+        }
+
+        val out = File(outputDir.get().asFile, entry)
+        out.parentFile.mkdirs()
+        out.writeBytes(writer.toByteArray())
+    }
+}
+
+val patchedStylusDir = layout.buildDirectory.dir("generated/patched-compose-classes")
+
+val patchComposeStylus = tasks.register<PatchComposeStylusTask>("patchComposeStylus") {
+    classpath.from(configurations.named("runtimeClasspath"))
+    outputDir.set(patchedStylusDir)
+}
+
+sourceSets.main {
+    output.dir(mapOf("builtBy" to patchComposeStylus), patchedStylusDir)
+}
 
 graalvmNative {
     metadataRepository {
@@ -278,11 +355,27 @@ tasks.register<Sync>("packageNativeImage") {
     val copyDesktopAndIcon = IS_LINUX
 
     val jarFilesToExtract = if (IS_WINDOWS && IS_X64)
-        arrayOf("skiko-windows-x64.dll", "icudtl.dat", "natives/windows_x64/sqliteJni.dll")
+        arrayOf(
+            "skiko-windows-x64.dll",
+            "skiko-ganesh-windows-x64.dll",
+            "skiko-platform-windows-x64.dll",
+            "icudtl.dat",
+            "natives/windows_x64/sqliteJni.dll"
+        )
     else if (IS_LINUX && IS_X64)
-        arrayOf("libskiko-linux-x64.so", "natives/linux_x64/libsqliteJni.so")
+        arrayOf(
+            "libskiko-linux-x64.so",
+            "libskiko-ganesh-linux-x64.so",
+            "libskiko-platform-linux-x64.so",
+            "natives/linux_x64/libsqliteJni.so"
+        )
     else if (IS_LINUX && IS_ARM64)
-        arrayOf("libskiko-linux-arm64.so", "natives/linux_arm64/libsqliteJni.so")
+        arrayOf(
+            "libskiko-linux-arm64.so",
+            "libskiko-ganesh-linux-arm64.so",
+            "libskiko-platform-linux-arm64.so",
+            "natives/linux_arm64/libsqliteJni.so"
+        )
     else
         arrayOf()
 
@@ -293,7 +386,11 @@ tasks.register<Sync>("packageNativeImage") {
         .artifactView {
             componentFilter { id ->
                 id is ModuleComponentIdentifier && (
-                        (id.group == "org.jetbrains.skiko" && id.module == "skiko-awt-runtime-all") ||
+                        (id.group == "org.jetbrains.skiko" &&
+                                id.module == "skiko-awt-runtime-all" ||
+                                id.module == "skiko-ganesh-awt-runtime-all" ||
+                                id.module == "skiko-platform-awt-runtime-all"
+                                ) ||
                                 (id.group == "androidx.sqlite" && id.module == "sqlite-bundled-jvm")
                         )
             }

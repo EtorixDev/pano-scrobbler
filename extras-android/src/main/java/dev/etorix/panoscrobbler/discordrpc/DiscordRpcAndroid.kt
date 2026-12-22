@@ -22,7 +22,6 @@ import java.util.UUID
  * needs
  *   <queries>
  *     <intent><action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" /></intent>
- *     <package android:name="com.discord" />
  *   </queries>
  *
  * Connects lazily: only setActivity() (re)connects. clearActivity() never does.
@@ -60,13 +59,16 @@ class DiscordRpcAndroid(
         elapsedRealtime = SystemClock::elapsedRealtime,
     )
 
-    private inner class AndroidBinding(private val events: DiscordRpcSession.Events) :
+    private inner class AndroidBinding(
+        private val events: DiscordRpcSession.Events,
+        private val packageName: String,
+    ) :
         DiscordRpcSession.Binding, ServiceConnection {
         // Accessed only by the transport worker.
         private var bound = false
 
         override fun bind(): Failure? {
-            val intent = Intent(ACTION).setPackage(DISCORD_PACKAGE)
+            val intent = Intent(ACTION).setPackage(packageName)
             if (appContext.packageManager.resolveService(intent, 0) == null)
                 return Failure.NOT_INSTALLED
             bound = appContext.bindService(intent, this, Context.BIND_AUTO_CREATE)
@@ -141,6 +143,7 @@ class DiscordRpcAndroid(
         statusLine: Int,
         buttonText: String,
         buttonUrl: String,
+        packageName: String,
     ): Boolean {
         val assets = RpcAssets(
             large_image = artUrl.ifEmpty { assetsMap["graphic_eq"] },
@@ -177,7 +180,7 @@ class DiscordRpcAndroid(
 
         val request = SetActivityRequest(pid, activity)
         val frame = json.encodeToString(request)
-        return session.setActivity(request.nonce, frame)
+        return session.setActivity(request.nonce, frame, packageName)
     }
 
     /**
@@ -355,11 +358,10 @@ class DiscordRpcAndroid(
         RpcFrame.Unknown(frame)
     }
 
-    private companion object {
-        const val TAG = "DiscordPresence"
+    companion object {
         const val ACTION = "com.discord.socialsdk.rpc.IDiscordRpcService"
-        const val DISCORD_PACKAGE = "com.discord"
-        const val RPC_VERSION = "1"
+        private const val TAG = "DiscordPresence"
+        private const val RPC_VERSION = "1"
 
         // https://discord.com/api/v9/oauth2/applications/$applicationId/assets
         // I don't know why strings fail on android

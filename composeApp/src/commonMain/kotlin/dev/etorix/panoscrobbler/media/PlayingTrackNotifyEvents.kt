@@ -28,7 +28,6 @@ sealed interface PlayingTrackNotifyEvent {
     interface PlayingTrackState {
         val notiKey: String
         val scrobbleData: ScrobbleData
-        val msid: String?
     }
 
     @Serializable
@@ -36,7 +35,6 @@ sealed interface PlayingTrackNotifyEvent {
         val hash: Int,
         override val notiKey: String,
         override val scrobbleData: ScrobbleData,
-        override val msid: String?,
         val scrobbleError: ScrobbleError,
     ) : PlayingTrackNotifyEvent, PlayingTrackState
 
@@ -44,9 +42,9 @@ sealed interface PlayingTrackNotifyEvent {
     data class TrackPlaying(
         override val notiKey: String,
         override val scrobbleData: ScrobbleData,
-        override val msid: String?,
         val origScrobbleData: ScrobbleData,
         val hash: Int,
+        val localAlbumArtHash: Long,
         val nowPlaying: Boolean,
         val userLoved: Boolean,
         val userPlayCount: Int,
@@ -86,7 +84,6 @@ sealed interface PlayingTrackNotifyEvent {
     data class TrackLovedUnloved(
         override val notiKey: String,
         override val scrobbleData: ScrobbleData,
-        override val msid: String?,
         val hash: Int,
         val loved: Boolean,
     ) : PlayingTrackNotifyEvent, PlayingTrackState
@@ -227,7 +224,6 @@ suspend fun listenForPlayingTrackEvents(
                 val tracker: MediaListener.SessionTracker?
                 val scrobbleData: ScrobbleData
                 val loved: Boolean
-                val msid: String?
 
                 when (event) {
                     is PlayingTrackNotifyEvent.CurrentTrackLovedUnloved -> {
@@ -235,14 +231,12 @@ suspend fun listenForPlayingTrackEvents(
                         val theEvent = tracker?.trackInfo?.toTrackPlayingEvent() ?: return@collect
                         scrobbleData = theEvent.scrobbleData
                         loved = event.loved
-                        msid = theEvent.msid
                     }
 
                     is PlayingTrackNotifyEvent.TrackLovedUnloved -> {
                         tracker = mediaListener.findTrackerByHash(event.hash)
                         scrobbleData = event.scrobbleData
                         loved = event.loved
-                        msid = event.msid
                     }
                 }
 
@@ -251,7 +245,7 @@ suspend fun listenForPlayingTrackEvents(
 
                 Stuff.appScope.launch(Dispatchers.IO) {
                     ScrobbleEverywhere.loveOrUnlove(
-                        scrobbleData.toTrack().copy(msid = msid),
+                        scrobbleData,
                         loved
                     )
                 }
@@ -262,8 +256,6 @@ suspend fun listenForPlayingTrackEvents(
                     return@collect
                 }
 
-                tracker.trackInfo.updateUserProps(userLoved = loved)
-
                 val linkHeartButtonToRating =
                     PlatformStuff.mainPrefs.data.map { it.linkHeartButtonToRating }.first()
 
@@ -273,6 +265,8 @@ suspend fun listenForPlayingTrackEvents(
                     else
                         tracker.unlove()
                 }
+
+                tracker.trackInfo.loved(userLoved = loved, mayEcho = linkHeartButtonToRating)
 
                 globalTrackEventFlow.emit(tracker.trackInfo.toTrackPlayingEvent())
             }
@@ -286,8 +280,11 @@ suspend fun listenForPlayingTrackEvents(
             }
 
             is PlayingTrackNotifyEvent.ArtUrlFetched -> {
-                val trackInfo = mediaListener.findTrackerByHash(event.hash)?.trackInfo ?: return@collect
+                val trackInfo =
+                    mediaListener.findTrackerByHash(event.hash)?.trackInfo ?: return@collect
+
                 trackInfo.setArtUrl(event.artUrl)
+
                 if (trackInfo.isPlaying)
                     PanoNotifications.notifyScrobble(trackInfo.toTrackPlayingEvent())
             }

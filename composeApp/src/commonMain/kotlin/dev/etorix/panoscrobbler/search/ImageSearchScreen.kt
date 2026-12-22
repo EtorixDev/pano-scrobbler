@@ -22,13 +22,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.etorix.panoscrobbler.BuildKonfig
+import dev.etorix.panoscrobbler.api.AlbumItem
+import dev.etorix.panoscrobbler.api.ArtistItem
+import dev.etorix.panoscrobbler.api.MetadataLookupEntity
+import dev.etorix.panoscrobbler.api.TrackItem
 import dev.etorix.panoscrobbler.api.lastfm.Album
 import dev.etorix.panoscrobbler.api.lastfm.Artist
+import dev.etorix.panoscrobbler.api.lastfm.IHasImage
 import dev.etorix.panoscrobbler.api.lastfm.MusicEntry
 import dev.etorix.panoscrobbler.api.lastfm.Track
-import dev.etorix.panoscrobbler.api.spotify.AlbumItem
-import dev.etorix.panoscrobbler.api.spotify.ArtistItem
-import dev.etorix.panoscrobbler.api.spotify.TrackItem
 import dev.etorix.panoscrobbler.imageloader.MusicEntryImageReq
 import dev.etorix.panoscrobbler.imageloader.PanoImageLoader
 import dev.etorix.panoscrobbler.ui.AlertDialogOk
@@ -47,10 +50,13 @@ import dev.etorix.panoscrobbler.utils.redactedMessage
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
+import pano_scrobbler.composeapp.generated.resources.deezer
+import pano_scrobbler.composeapp.generated.resources.external_metadata
 import pano_scrobbler.composeapp.generated.resources.from
 import pano_scrobbler.composeapp.generated.resources.from_gallery
 import pano_scrobbler.composeapp.generated.resources.is_turned_off
 import pano_scrobbler.composeapp.generated.resources.not_found
+import pano_scrobbler.composeapp.generated.resources.nothing
 import pano_scrobbler.composeapp.generated.resources.reset
 import pano_scrobbler.composeapp.generated.resources.spotify
 import pano_scrobbler.composeapp.generated.resources.square_photo_hint
@@ -84,14 +90,22 @@ fun ImageSearchScreen(
 
     val searchError by viewModel.searchError.collectAsStateWithLifecycle()
 
-    val useSpotify by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.spotifyApi }
+    val altMetadataSource by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
+        it.altMetadataSourceP
+    }
+    val sourceName = when (altMetadataSource) {
+        MetadataLookupEntity.Source.spotify -> stringResource(Res.string.spotify)
+        MetadataLookupEntity.Source.deezer -> stringResource(Res.string.deezer)
+        else -> stringResource(Res.string.nothing)
+    }
+
     val existingMappings by viewModel.existingMappings.collectAsStateWithLifecycle()
     val squarePhotoLearnt by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.squarePhotoLearnt }
     var showSquarePhotoDialog by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var filePickerShown by remember { mutableStateOf(false) }
 
-    if (useSpotify) {
+    if (altMetadataSource != null) {
         SearchEffect(
             searchFieldState,
             initialText = if (musicEntry is Album)
@@ -99,7 +113,7 @@ fun ImageSearchScreen(
             else
                 musicEntry.name
         ) {
-            viewModel.search(it)
+            viewModel.search(it, altMetadataSource!!)
         }
     }
 
@@ -143,7 +157,7 @@ fun ImageSearchScreen(
         if (searchResults?.isNotEmpty() == true) {
             item("results_header") {
                 Text(
-                    text = stringResource(Res.string.from, stringResource(Res.string.spotify)),
+                    text = stringResource(Res.string.from, sourceName),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(8.dp)
@@ -169,15 +183,11 @@ fun ImageSearchScreen(
                             Track(
                                 name = it.name,
                                 artist = Artist(it.artists.joinToString { it.name }),
-                                album = Album(it.album.name),
+                                album = it.album?.let { Album(it.name) },
                             )
                     },
                     // items have been filtered to have images
-                    imageUrlOverride = when (it) {
-                        is AlbumItem -> it.mediumImageUrl
-                        is ArtistItem -> it.mediumImageUrl
-                        else -> ""
-                    },
+                    imageUrlOverride = if (it is IHasImage) it.image?.medium else "",
                     forShimmer = false,
                     onEntryClick = {
                         viewModel.insertCustomMappings(it, null)
@@ -188,7 +198,7 @@ fun ImageSearchScreen(
             }
         } else if (searchResults?.isEmpty() == true) {
             emptyText { stringResource(Res.string.not_found) }
-        } else if (searchError == null && useSpotify) {
+        } else if (searchError == null && altMetadataSource != null) {
             items(
                 10,
                 key = { "shimmer_$it" }
@@ -204,8 +214,17 @@ fun ImageSearchScreen(
                     modifier = Modifier.shimmerWindowBounds()
                 )
             }
-        } else if (!useSpotify) {
-            emptyText { stringResource(Res.string.spotify) + " " + stringResource(Res.string.is_turned_off) }
+        } else if (altMetadataSource == null) {
+            emptyText {
+                stringResource(
+                    Res.string.is_turned_off,
+                    if (BuildKonfig.SPOTIFY_API_AVAILABLE)
+                        stringResource(Res.string.spotify) + "/" + stringResource(Res.string.deezer)
+                    else
+                        stringResource(Res.string.deezer),
+                    stringResource(Res.string.external_metadata)
+                )
+            }
         }
 
         if (searchError != null) {

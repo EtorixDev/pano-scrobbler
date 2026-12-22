@@ -6,7 +6,10 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import dev.etorix.panoscrobbler.api.github.GithubReleases
+import dev.etorix.panoscrobbler.updates.UpdateAction
 import dev.etorix.panoscrobbler.utils.AndroidStuff
+import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.VariantStuff
 import java.util.concurrent.TimeUnit
 
@@ -44,6 +47,24 @@ actual object UpdaterWork : CommonWorkImpl(UpdaterWorker.NAME) {
             name,
             ExistingWorkPolicy.REPLACE,
             work
+        )
+    }
+
+    actual suspend fun doAfterUpdateCheck(releases: GithubReleases): UpdateAction? {
+        val downloadUrl = releases.getDownloadUrl("android")
+        if (downloadUrl.isEmpty()) {
+            return null
+        }
+
+        val url = releases.html_url
+
+        return UpdateAction(
+            urlOrFilePath = url,
+            version = releases.versionName,
+            changelog = releases.body,
+            action = {
+                PlatformStuff.openInBrowser(url)
+            }
         )
     }
 }

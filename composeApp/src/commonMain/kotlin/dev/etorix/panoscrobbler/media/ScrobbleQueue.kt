@@ -24,6 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.parse_error
+import pano_scrobbler.composeapp.generated.resources.parse_error_desc
 import pano_scrobbler.composeapp.generated.resources.scrobble_ignored
 import kotlin.math.min
 import kotlin.time.Duration.Companion.milliseconds
@@ -46,13 +47,13 @@ class ScrobbleQueue(
     // required because uptimeMillis pauses / slows down in deep sleep
 
     private fun prune() {
-        scrobbleTasks.entries.removeAll { (_, task) ->
+        scrobbleTasks.entries.removeAll { [_, task] ->
             task.job.isCancelled || task.job.isCompleted
         }
     }
 
     fun shutdown() {
-        scrobbleTasks.forEach { (_, task) ->
+        scrobbleTasks.forEach { [_, task] ->
             task.job.cancel()
         }
 
@@ -129,8 +130,12 @@ class ScrobbleQueue(
 
         val scrobbleData = trackInfo.toScrobbleData(useOriginals = false).withTimestampOverride()
         val origScrobbleData = trackInfo.toScrobbleData(useOriginals = true).withTimestampOverride()
+        val normalizedUrlHost = trackInfo.normalizedUrlHost
         val occurrence = TrackOccurrence(hash, scrobbleData.timestamp)
         val duplicateWindowStartMillis = timestampOverride ?: trackInfo.timelineStartTime.takeIf { it > 0L }
+
+        fun ownsCurrentTrackInfo(): Boolean =
+            trackInfo.hash == hash && trackInfo.toScrobbleData(false).timestamp == occurrence.timestamp
 
         suspend fun nowPlayingAndSubmit(
             sd: ScrobbleData,
@@ -152,24 +157,23 @@ class ScrobbleQueue(
                     }
 
                 // listenbrainz msid for now playing
-                val msid = npResults?.firstNotNullOfOrNull { (k, v) ->
+                val msid = npResults?.firstNotNullOfOrNull { [k, v] ->
                     if (k.userAccount.type == AccountType.LISTENBRAINZ && v.isSuccess)
                         v.getOrThrow().msid
                     else
                         null
                 }
 
-                trackInfo.nowPlayingSubmitted(msid)
+                if (ownsCurrentTrackInfo()) {
+                    trackInfo.nowPlayingSubmitted(msid)
 
-                val lastfmNpSucc = npResults?.any { (k, v) ->
-                    k.userAccount.type == AccountType.LASTFM && v.isSuccess
-                } == true
-                if (lastfmNpSucc && trackInfo.artUrlState == PlayingTrackInfo.ArtUrlState.None)
-                    trackInfo.setArtUrlState(PlayingTrackInfo.ArtUrlState.CanFetch)
+                    val updatedNowPlayingSd = nowPlayingSd.copy(
+                        extraTags = trackInfo.toScrobbleData(false).extraTags
+                    )
 
-                if (msid != null || PlatformStuff.isDesktop)
-                    notifyPlayingTrackEvent(trackInfo.toTrackPlayingEvent().withScrobbleData(nowPlayingSd))
-
+                    if (msid != null || PlatformStuff.isDesktop)
+                        notifyPlayingTrackEvent(trackInfo.toTrackPlayingEvent().withScrobbleData(updatedNowPlayingSd))
+                }
 
                 if (npResults != null && npResults.values.any { !it.isSuccess }) {
                     notifyScrobbleError(
@@ -206,9 +210,10 @@ class ScrobbleQueue(
             val sameTrackDuplicateSource = if (exactDuplicateSource == null) {
                 duplicateProbeData.appId?.let { appId ->
                     duplicateWindowStartMillis?.let { windowStart ->
+                        val durationMillis = scrobbleData.duration ?: 0L
                         val windowMillis =
-                            if (trackInfo.durationMillis > 0L) {
-                                (trackInfo.durationMillis * 3 / 4)
+                            if (durationMillis > 0L) {
+                                (durationMillis * 3 / 4)
                                     .coerceAtLeast(Stuff.SCROBBLE_SOURCE_THRESHOLD)
                             } else {
                                 4 * 60 * 1000L
@@ -228,7 +233,7 @@ class ScrobbleQueue(
                 null
             }
             val duplicateSource = exactDuplicateSource ?: sameTrackDuplicateSource
-            val submissionData = if (trackInfo.hash == hash) {
+            val submissionData = if (ownsCurrentTrackInfo()) {
                 sd.copy(extraTags = trackInfo.toScrobbleData(false).extraTags)
             } else {
                 sd
@@ -242,7 +247,7 @@ class ScrobbleQueue(
 
                         ScrobbleEverywhere.preprocessMetadata(
                             additionalMetadata.scrobbleData ?: scrobbleData,
-                            trackInfo.normalizedUrlHost
+                            normalizedUrlHost
                         ).scrobbleData
                     } else {
                         sd
@@ -252,15 +257,17 @@ class ScrobbleQueue(
                 }
             }
 
-            trackInfo.scrobbled()
-            val scrobbledEvent = trackInfo.toTrackPlayingEvent().withScrobbleData(
-                submissionData,
-                origScrobbleData.copy(extraTags = submissionData.extraTags),
-            )
+            if (ownsCurrentTrackInfo()) {
+                trackInfo.scrobbled()
+                val scrobbledEvent = trackInfo.toTrackPlayingEvent().withScrobbleData(
+                    submissionData,
+                    origScrobbleData.copy(extraTags = submissionData.extraTags.withoutDerivedExtraTags()),
+                )
 
-            notifyPlayingTrackEvent(
-                scrobbledEvent
-            )
+                notifyPlayingTrackEvent(
+                    scrobbledEvent
+                )
+            }
         }
 
         if (shouldEmitNowPlayingEvent) {
@@ -279,7 +286,8 @@ class ScrobbleQueue(
             // potentially wasting an api call. sleep and throw cancellation exception in that case
             delay(Stuff.META_WAIT.milliseconds)
 
-            if (trackInfo.scrobbledState in
+            if (ownsCurrentTrackInfo() &&
+                trackInfo.scrobbledState in
                 PlayingTrackInfo.ScrobbledState.PREPROCESSED..PlayingTrackInfo.ScrobbledState.NOW_PLAYING_SUBMITTED
             ) {
                 nowPlayingAndSubmit(
@@ -293,35 +301,38 @@ class ScrobbleQueue(
 
             var preprocessResult = ScrobbleEverywhere.preprocessMetadata(
                 additionalMeta.scrobbleData ?: scrobbleData,
-                trackInfo.normalizedUrlHost
+                normalizedUrlHost
             )
 
             when {
                 preprocessResult.blockPlayerAction != null -> {
-                    notifyPlayingTrackEvent(
-                        PlayingTrackNotifyEvent.TrackCancelled(
-                            hash = hash,
-                            showUnscrobbledNotification = false,
-                            blockedMetadata = BlockedMetadata(blockPlayerAction = preprocessResult.blockPlayerAction),
+                    if (ownsCurrentTrackInfo()) {
+                        notifyPlayingTrackEvent(
+                            PlayingTrackNotifyEvent.TrackCancelled(
+                                hash = hash,
+                                showUnscrobbledNotification = false,
+                                blockedMetadata = BlockedMetadata(blockPlayerAction = preprocessResult.blockPlayerAction),
+                            )
                         )
-                    )
+                    }
                 }
 
                 preprocessResult.titleParseFailed -> {
-                    notifyPlayingTrackEvent(
-                        PlayingTrackNotifyEvent.Error(
-                            notiKey = trackInfo.notiKey,
-                            hash = hash,
-                            scrobbleError = ScrobbleError(
-                                getString(Res.string.parse_error),
-                                null,
-                                trackInfo.appId,
-                                canFixMetadata = true
-                            ),
-                            scrobbleData = scrobbleData.copy(albumArtist = ""),
-                            msid = null,
+                    if (ownsCurrentTrackInfo()) {
+                        notifyPlayingTrackEvent(
+                            PlayingTrackNotifyEvent.Error(
+                                notiKey = trackInfo.notiKey,
+                                hash = hash,
+                                scrobbleError = ScrobbleError(
+                                    getString(Res.string.parse_error) + " • " + getString(Res.string.parse_error_desc),
+                                    null,
+                                    trackInfo.appId,
+                                    canFixMetadata = true
+                                ),
+                                scrobbleData = scrobbleData.copy(albumArtist = ""),
+                            )
                         )
-                    )
+                    }
                 }
 
                 else -> {
@@ -342,24 +353,26 @@ class ScrobbleQueue(
                         shouldFetchAgain = shouldFetchAgain || additionalMetaAlbumGuess.shouldFetchAgain
                     }
 
-                    trackInfo.putPreprocessedData(
-                        preprocessResult.scrobbleData,
-                        preprocessResult.userLoved,
-                        !shouldFetchAgain
-                    )
-
-                    if (artUrl != null) {
-                        trackInfo.setArtUrl(artUrl)
-                    }
-
-                    val preprocessedEvent =
-                        trackInfo.toTrackPlayingEvent().withScrobbleData(
+                    if (ownsCurrentTrackInfo()) {
+                        trackInfo.putPreprocessedData(
                             preprocessResult.scrobbleData,
-                            additionalMeta.scrobbleData ?: origScrobbleData,
-                        ).copy(nowPlaying = true)
-                    notifyPlayingTrackEvent(
-                        preprocessedEvent
-                    )
+                            preprocessResult.userLoved,
+                            !shouldFetchAgain
+                        )
+
+                        if (artUrl != null) {
+                            trackInfo.setArtUrl(artUrl)
+                        }
+
+                        val preprocessedEvent =
+                            trackInfo.toTrackPlayingEvent().withScrobbleData(
+                                preprocessResult.scrobbleData,
+                                additionalMeta.scrobbleData ?: origScrobbleData,
+                            ).copy(nowPlaying = true)
+                        notifyPlayingTrackEvent(
+                            preprocessedEvent
+                        )
+                    }
 
                     nowPlayingAndSubmit(
                         preprocessResult.scrobbleData.withTimestampOverride(),
@@ -380,7 +393,7 @@ class ScrobbleQueue(
     ) {
         val failedTextLines = mutableListOf<String>()
         var ignored = false
-        scrobbleResults.forEach { (scrobblable, result) ->
+        scrobbleResults.forEach { [scrobblable, result] ->
             if (result.isFailure) {
                 val exception = scrobbleResults[scrobblable]?.exceptionOrNull()
 
@@ -408,7 +421,6 @@ class ScrobbleQueue(
                             scrobbleData.appId,
                             canFixMetadata = true,
                         ),
-                        msid = null,
                     )
                 )
             }

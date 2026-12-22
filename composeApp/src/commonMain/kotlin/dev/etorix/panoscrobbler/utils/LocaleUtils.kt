@@ -50,7 +50,7 @@ object LocaleUtils {
     )
     // localesSet end
 
-    val langCodesMap = localesMap.mapKeys { (code, _) -> code.substringBefore('-') }
+    val langCodesMap = localesMap.mapKeys { [code, _] -> code.substringBefore('-') }
 
     private val localeFile = File(PlatformStuff.filesDir, "locale.txt")
     val setLocaleFlow = MutableSharedFlow<String?>(extraBufferCapacity = 2)

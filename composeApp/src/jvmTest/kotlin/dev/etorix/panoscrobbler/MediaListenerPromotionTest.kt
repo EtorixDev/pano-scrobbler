@@ -7,7 +7,7 @@ import dev.etorix.panoscrobbler.api.ScrobbleEverywhere
 import dev.etorix.panoscrobbler.api.UserAccountSerializable
 import dev.etorix.panoscrobbler.api.UserCached
 import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
-import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainz
+import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainzMbidResolver
 import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.db.SimpleEdit
 import dev.etorix.panoscrobbler.db.SimpleEditsDao.Companion.insertReplaceLowerCase
@@ -127,7 +127,6 @@ object MediaListenerPromotionScenario {
     private class Listener(
         scope: CoroutineScope,
         queue: ScrobbleQueue,
-        override val notifyTimelineUpdates: Boolean,
     ) : MediaListener(scope, queue) {
         override fun isMediaPlaying() = sessionTrackers.values.any { it.trackInfo.isPlaying }
         override fun shouldScrobble(rawAppId: String) = true
@@ -236,7 +235,6 @@ object MediaListenerPromotionScenario {
                     regexPresetsApps = emptyMap(),
                     regexPresets = emptySet(),
                     deezerApi = false,
-                    tidalSteelSeriesApi = false,
                 )
             }
             PlatformStuff.mainPrefs.data.first()
@@ -350,7 +348,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = knownPosition)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         try {
             delay(150)
@@ -366,8 +364,8 @@ object MediaListenerPromotionScenario {
             val firstArtistMbid = "12345678-1234-1234-1234-1234567890ab"
             val secondArtistMbid = "abcdefab-abcd-abcd-abcd-abcdefabcdef"
             val lateTags = mapOf(
-                ListenBrainz.MUSICBRAINZ_TRACKID to firstArtistMbid,
-                ListenBrainz.MUSICBRAINZ_ARTISTID to "$firstArtistMbid / $secondArtistMbid / $firstArtistMbid",
+                ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID to firstArtistMbid,
+                ListenBrainzMbidResolver.MUSICBRAINZ_ARTISTID to "$firstArtistMbid / $secondArtistMbid / $firstArtistMbid",
             )
             val beforeMetadataUpdate = song.trackInfo.scrobbledState
             val lateArtUrl = "https://example.invalid/$label.png"
@@ -449,7 +447,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = true)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         val label = "controls"
         try {
@@ -496,7 +494,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = false)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         val label = "fresh-candidate"
         try {
@@ -539,7 +537,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = true)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         try {
             PanoNotifications.clearPlayingTrackStates()
@@ -548,7 +546,7 @@ object MediaListenerPromotionScenario {
             ).apply {
                 putOriginals(
                     artist = "Artist", title = "Recognized Track", album = "recognition", albumArtist = "Artist",
-                    trackNumber = 1, durationMillis = 120_000, normalizedUrlHost = null, artUrl = null,
+                    trackNumber = 1, durationMillis = 120_000, normalizedUrlHost = null,
                     extraTags = emptyMap(), setPlayStartTime = false,
                 )
             }
@@ -592,7 +590,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = true)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         try {
             delay(150)
@@ -608,7 +606,7 @@ object MediaListenerPromotionScenario {
                     as PlayingTrackNotifyEvent.TrackPlaying
             val timestamp = initialEvent.scrobbleData.timestamp
             assertTrue(song.trackInfo.playStartTime - timestamp >= 9_000)
-            val tags = mapOf(ListenBrainz.MUSICBRAINZ_TRACKID to "12345678-1234-1234-1234-1234567890ab")
+            val tags = mapOf(ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID to "12345678-1234-1234-1234-1234567890ab")
             song.metadataChanged(initial.copy(extraTags = tags, artUrl = "https://example.invalid/late.png"), false)
             val refreshed = PanoNotifications.playingTrackStates.value.getValue(song.trackInfo.notiKey)
                     as PlayingTrackNotifyEvent.TrackPlaying
@@ -654,6 +652,11 @@ object MediaListenerPromotionScenario {
             song.play(-1)
             assertEquals("Edited Title", song.trackInfo.title)
             assertFalse(queue.has(song.trackInfo.hash))
+            // Large backward seek (100s -> 8s on a 120s track) must not reset active edit ownership.
+            song.play(100_000)
+            song.play(8_000)
+            assertEquals("Edited Title", song.trackInfo.title)
+            assertFalse(queue.has(song.trackInfo.hash))
             song.play(0)
             awaitCondition("repeat restores original metadata") { song.trackInfo.title == "Original Title" }
             assertTrue(queue.has(song.trackInfo))
@@ -692,7 +695,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = true)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         val label = "delayed-edit-${change.name}-$useTrackProgress"
         val delayedResponse = DelayedEditResponse()
@@ -807,7 +810,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = true)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         val label = "cancelled-duration-edit"
         try {
@@ -859,7 +862,7 @@ object MediaListenerPromotionScenario {
             errors += error
         })
         val queue = ScrobbleQueue(scope)
-        val listener = Listener(scope, queue, notifyTimelineUpdates = true)
+        val listener = Listener(scope, queue)
         observe(scope, queue, listener)
         val label = "completed-edit-gap-$buffering"
         try {

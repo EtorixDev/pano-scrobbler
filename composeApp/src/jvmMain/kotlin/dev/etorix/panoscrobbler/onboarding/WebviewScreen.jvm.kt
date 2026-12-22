@@ -45,10 +45,11 @@ actual fun WebViewScreen(
     LaunchedEffect(Unit) {
         onSetTitle(title)
 
-        if (DesktopWebView.inited) {
+        if (DesktopWebView.loaded) {
+            DesktopWebView.ensureInited(viewModel.callbackUrlAndCookies)
             val proxy = Requesters.proxy.value
 
-            val (proxyHostField, proxyPort) = when {
+            val [proxyHostField, proxyPort] = when {
                 proxy.type != MainPrefs.ProxySettings.Type.SYSTEM && !proxy.hasAuth ->
                     proxy.host to proxy.port
 

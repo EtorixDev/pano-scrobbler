@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -110,11 +111,12 @@ fun BottomSheetDialogParent(
     sheetState: SheetState,
     onDismissRequest: () -> Unit,
     onBack: (() -> Unit)?,
-    sheetGesturesEnabled: Boolean = !PlatformStuff.isTv && !PlatformStuff.isDesktop,
+    sheetGesturesEnabled: Boolean = PlatformStuff.touchMode,
     content: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val isImeVisible = isImeVisible()
+    val modalAlpha = LocalThemeAttributes.current.modalAlpha
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -122,6 +124,9 @@ fun BottomSheetDialogParent(
         sheetGesturesEnabled = sheetGesturesEnabled && !isImeVisible,
         sheetState = sheetState,
         tonalElevation = 2.dp,
+        containerColor = BottomSheetDefaults.ContainerColor.let {
+            if (modalAlpha < 1f) it.copy(alpha = modalAlpha) else it
+        },
         modifier = Modifier
             .windowInsetsPadding(
                 WindowInsets.statusBars
@@ -208,7 +213,7 @@ class BottomSheetSceneStrategy<T : Any>(
 
     companion object {
         fun bottomSheet() = metadata {
-            put(BottomSheetKey, !PlatformStuff.isTv && !PlatformStuff.isDesktop)
+            put(BottomSheetKey, PlatformStuff.touchMode)
         }
 
         fun bottomSheetNoGestures() = metadata {

@@ -14,6 +14,7 @@ import dev.etorix.panoscrobbler.api.Scrobblables
 import dev.etorix.panoscrobbler.api.ScrobbleEverywhere
 import dev.etorix.panoscrobbler.api.UserCached
 import dev.etorix.panoscrobbler.api.lastfm.LastFm
+import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
 import dev.etorix.panoscrobbler.api.lastfm.Track
 import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainz
 import dev.etorix.panoscrobbler.db.PanoDb
@@ -43,6 +44,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -56,6 +58,45 @@ class ScrobblesVM(
     val user: UserCached,
     track: Track?, // for track-specific scrobbles view
 ) : ViewModel() {
+    private val _retryScheduling = MutableStateFlow(false)
+    val retryScheduling = _retryScheduling.asStateFlow()
+    val pendingWorkState = PendingScrobblesWork.state()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(replayExpirationMillis = 0),
+            CommonWorkState.RUNNING
+        )
+
+    fun retryPendingScrobbles() = schedulePendingRetry(overrideBackoff = false)
+
+    fun retryAllPendingNow() = schedulePendingRetry(overrideBackoff = true)
+
+    private fun schedulePendingRetry(overrideBackoff: Boolean) {
+        if (!user.isSelf || !_retryScheduling.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val dao = PanoDb.db.getPendingScrobblesDao()
+                if (dao.count() == 0 || (!overrideBackoff && !dao.canForceRetry())) return@launch
+
+                var requested = false
+                withTimeoutOrNull(5.seconds) {
+                    // Subscribe before enqueueing; Android can report a new request with the same state.
+                    PendingScrobblesWork.state().first { state ->
+                        if (requested || state == CommonWorkState.RUNNING || !user.isSelf) return@first true
+                        PendingScrobblesWork.schedule(true)
+                        requested = true
+                        true
+                    }
+                }
+                if (requested) {
+                    delay(2.seconds)
+                }
+            } finally {
+                _retryScheduling.value = false
+            }
+        }
+    }
+
     private val androidDbPollRunning = MutableStateFlow(true)
     private val pendingScrobblesExpanded = MutableStateFlow(false)
     val pendingScrobblesPreviewCount = 3
@@ -105,7 +146,7 @@ class ScrobblesVM(
 
     private val editsAndDeletes = MutableStateFlow<Map<String, Track?>>(emptyMap())
     val deletedTracksCount = editsAndDeletes
-        .map { it.count { (k, v) -> v == null } }
+        .map { it.count { [k, v] -> v == null } }
         .stateIn(viewModelScope, SharingStarted.Lazily, 0)
     private val _pkgMap = MutableStateFlow<Map<Long, String>>(emptyMap())
     val pkgMap = _pkgMap.asStateFlow()
@@ -139,7 +180,7 @@ class ScrobblesVM(
                     true
             input to loadedCachedVersion
         }
-        .flatMapLatest { (input, loadedCachedVersion) ->
+        .flatMapLatest { [input, loadedCachedVersion] ->
             val currentScrobblable = Scrobblables.current
             val listenBrainzMutationsFlow: Flow<List<PendingListenBrainzMutation>> =
                 if (currentScrobblable is ListenBrainz && user.isSelf && track == null && !input.loadLoved) {
@@ -150,7 +191,6 @@ class ScrobblesVM(
                 } else {
                     flowOf(emptyList())
                 }
-
             Pager(
                 config = pagingConfig,
                 pagingSourceFactory = {
@@ -458,7 +498,7 @@ class ScrobblesVM(
     fun loveOrUnlove(item: TrackWrapper.TrackItem, love: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             ScrobbleEverywhere.loveOrUnlove(
-                item.track,
+                ScrobbleData.fromTrack(item.track),
                 love
             )
         }
@@ -471,10 +511,11 @@ class ScrobblesVM(
 
     fun hateOrUnhate(item: TrackWrapper.TrackItem, hate: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
+            val sd = ScrobbleData.fromTrack(item.track)
             if (hate)
-                (Scrobblables.current as? ListenBrainz)?.hate(item.track)
+                (Scrobblables.current as? ListenBrainz)?.hate(sd)
             else
-                ScrobbleEverywhere.loveOrUnlove(item.track, false)
+                ScrobbleEverywhere.loveOrUnlove(sd, false)
         }
         editTrack(
             item.key,

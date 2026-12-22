@@ -1,6 +1,5 @@
 package dev.etorix.panoscrobbler.info
 
-import dev.etorix.panoscrobbler.BuildKonfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -144,6 +143,9 @@ fun MusicEntryInfoDialog(
     val accountType by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
         it.currentAccountType
     }
+    val altMetadataSource by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
+        it.altMetadataSourceP
+    }
     val useLastfm by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue {
         it.lastfmApiAlways || it.currentAccountType == AccountType.LASTFM
     }
@@ -180,7 +182,7 @@ fun MusicEntryInfoDialog(
         modifier = modifier
             .shimmerWindowBounds(!infoLoaded)
     ) {
-        entries.forEachIndexed { index, (type, entry) ->
+        entries.forEachIndexed { index, [type, entry] ->
             ExpandableHeaderItem(
                 text = entry.name,
                 icon = getMusicEntryIcon(type),
@@ -195,8 +197,12 @@ fun MusicEntryInfoDialog(
                 collapsedImage = if (entry is Album || entry is Artist) {
                     {
                         AsyncImage(
-                            model = remember(entry) {
-                                MusicEntryImageReq(entry, accountType)
+                            model = remember(entry, accountType, altMetadataSource) {
+                                MusicEntryImageReq(
+                                    entry,
+                                    accountType,
+                                    altMetadataSource = altMetadataSource,
+                                )
                             },
                             placeholder = placeholderPainter(),
                             error = placeholderImageVectorPainter(
@@ -267,8 +273,13 @@ fun MusicEntryInfoDialog(
                     if (entry is Album || entry is Artist) {
                         InfoBigPicture(
                             entry = entry,
-                            imgRequest = remember(entry) {
-                                MusicEntryImageReq(entry, accountType, isHeroImage = true)
+                            imgRequest = remember(entry, accountType, altMetadataSource) {
+                                MusicEntryImageReq(
+                                    entry,
+                                    accountType,
+                                    isHeroImage = true,
+                                    altMetadataSource = altMetadataSource,
+                                )
                             },
                             modifier = Modifier.padding(horizontal = 24.dp)
                         )
@@ -470,7 +481,7 @@ private fun InfoActionsRow(
             )
         }
 
-        if (BuildKonfig.SPOTIFY_API_AVAILABLE && (entry is Album || entry is Artist)) {
+        if (entry is Album || entry is Artist) {
             IconButtonWithTooltip(
                 onClick = {
                     onNavigate(

@@ -1,5 +1,10 @@
-- Non Play Store version only: Discord Rich Presence on Android
-- Non Play Store version only: Scrobbles the media player name to ListenBrainz
-- Scrobbles MusicBrainz tags to ListenBrainz, on Android, if the media player exposes them to Pano. Currently supported by Namida beta.
+- Supports unofficial Discord clients on Android
+- Supports temporarily uploading the media player album art to a Zipline instance for Rich Presence
+- Monochrome pitch black theme
+- Does not scrobble Spotify podcasts by default on Android, matching the behavior on desktop
+- Update checker on Android (non-Play), turned off by default
+- Touchscreen mode for desktop
+- YouTube title parsing on Windows (disabled by default)
+- Scrollbars on Android, matching the implementation on desktop
 - Bug fixes
 - Translation updates by the translators on Crowdin

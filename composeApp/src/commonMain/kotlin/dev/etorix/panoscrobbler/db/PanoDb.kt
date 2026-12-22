@@ -14,14 +14,14 @@ import dev.etorix.panoscrobbler.utils.PlatformStuff
         RegexEdit::class,
         BlockedMetadata::class,
         ScrobbleSource::class,
-        CustomSpotifyMapping::class,
+        CustomMetadataMapping::class,
         ArtistWithDelimiters::class,
         SeenTrack::class,
         SeenAlbum::class,
         SeenTrackAlbumAssociation::class,
         PendingListenBrainzMutation::class
     ],
-    version = 23,
+    version = 24,
     autoMigrations = [
         AutoMigration(from = 9, to = 10),
         AutoMigration(from = 10, to = 11, spec = Spec_10_11::class),
@@ -42,7 +42,7 @@ abstract class PanoDb : RoomDatabase() {
     abstract fun getRegexEditsDao(): RegexEditsDao
     abstract fun getBlockedMetadataDao(): BlockedMetadataDao
     abstract fun getScrobbleSourcesDao(): ScrobbleSourcesDao
-    abstract fun getCustomSpotifyMappingsDao(): CustomSpotifyMappingsDao
+    abstract fun getCustomMetadataMappingsDao(): CustomMetadataMappingsDao
     abstract fun getArtistsWithDelimitersDao(): ArtistsWithDelimitersDao
     abstract fun getSeenEntitiesDao(): SeenEntitiesDao
     abstract fun getPendingListenBrainzMutationsDao(): PendingListenBrainzMutationsDao

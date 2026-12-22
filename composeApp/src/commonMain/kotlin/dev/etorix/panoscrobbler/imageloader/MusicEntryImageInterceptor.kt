@@ -5,11 +5,12 @@ import coil3.intercept.Interceptor
 import coil3.network.HttpException
 import coil3.request.ImageResult
 import dev.etorix.panoscrobbler.api.AccountType
+import dev.etorix.panoscrobbler.api.MetadataLookupEntity
 import dev.etorix.panoscrobbler.api.Requesters
 import dev.etorix.panoscrobbler.api.lastfm.Album
 import dev.etorix.panoscrobbler.api.lastfm.Artist
 import dev.etorix.panoscrobbler.api.lastfm.Track
-import dev.etorix.panoscrobbler.api.spotify.SpotifySearchType
+import dev.etorix.panoscrobbler.db.CustomMetadataMapping
 import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import kotlinx.coroutines.Dispatchers
@@ -26,9 +27,8 @@ class MusicEntryImageInterceptor : Interceptor {
     private val delayMs = 400L
     private val musicEntryCache by lazy { LruCache<String, FetchedImageUrls>(500) }
     private val semaphore = Semaphore(1)
-    private val customSpotifyMappingsDao by lazy { PanoDb.db.getCustomSpotifyMappingsDao() }
-    private val spotifyArtistSearchApproximate by lazy { PlatformStuff.mainPrefs.data.map { it.spotifyArtistSearchApproximate } }
-    private val useSpotify by lazy { PlatformStuff.mainPrefs.data.map { it.spotifyApi } }
+    private val customMappingsDao by lazy { PanoDb.db.getCustomMetadataMappingsDao() }
+    private val artistSearchApproximate by lazy { PlatformStuff.mainPrefs.data.map { it.artistSearchApproximate } }
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val musicEntryImageReq =
@@ -61,6 +61,9 @@ class MusicEntryImageInterceptor : Interceptor {
     }
 
     suspend fun resolveUrls(musicEntryImageReq: MusicEntryImageReq): FetchedImageUrls? {
+        val selectedRequester =
+            musicEntryImageReq.altMetadataSource?.let { Requesters.getAltMetadataRequester(it) }
+
         suspend fun <T> networkCallWithSemaphore(block: suspend () -> Result<T>): Result<T>? {
             return if (!musicEntryImageReq.allowNetwork) null
             else
@@ -70,27 +73,31 @@ class MusicEntryImageInterceptor : Interceptor {
                 }
         }
 
+        suspend fun CustomMetadataMapping.lookupById(): FetchedImageUrls? {
+            if (source == CustomMetadataMapping.FILE_SOURCE)
+                return FetchedImageUrls(path)
+
+            val requester = selectedRequester ?: return null
+
+            if (source != requester.source.name)
+                return null
+
+            return networkCallWithSemaphore {
+                if (album.isNotEmpty())
+                    requester.albumById(path)
+                else
+                    requester.artistById(path)
+            }
+                ?.map { FetchedImageUrls(it?.image?.medium, it?.image?.large) }
+                ?.recover { FetchedImageUrls(null) }
+                ?.getOrNull()
+        }
+
         suspend fun customAlbumArtMapping(
             artistName: String,
             albumName: String
-        ): FetchedImageUrls? {
-            val customMapping = customSpotifyMappingsDao.searchAlbum(artistName, albumName)
-
-            return if (customMapping != null && customMapping.fileUri != null)
-                FetchedImageUrls(customMapping.fileUri)
-            else if (customMapping != null && useSpotify.first() && customMapping.spotifyId != null) {
-                networkCallWithSemaphore {
-                    Requesters.spotifyRequester.album(
-                        customMapping.spotifyId
-                    )
-                }?.map {
-                    FetchedImageUrls(it.mediumImageUrl, it.largeImageUrl)
-                }?.recover { FetchedImageUrls(null) }
-                    ?.getOrNull()
-            } else {
-                null
-            }
-        }
+        ): FetchedImageUrls? =
+            customMappingsDao.searchAlbum(artistName, albumName)?.lookupById()
 
         val entry = musicEntryImageReq.musicEntry
         val key = MusicEntryReqKeyer.genKey(musicEntryImageReq)
@@ -103,55 +110,45 @@ class MusicEntryImageInterceptor : Interceptor {
         val fetchedImageUrls = withContext(Dispatchers.IO) {
             when (entry) {
                 is Artist -> {
-                    val customMapping = customSpotifyMappingsDao.searchArtist(entry.name)
-                    val imageUrls = if (customMapping != null) {
-                        if (customMapping.spotifyId == null) {
-                            FetchedImageUrls(customMapping.fileUri)
-                        } else if (useSpotify.first()) {
+                    val customMapping = customMappingsDao.searchArtist(entry.name)
+                    val imageUrls = customMapping?.lookupById() ?: run {
+                        val requester = selectedRequester
+                        if (requester != null) {
                             networkCallWithSemaphore {
-                                Requesters.spotifyRequester.artist(customMapping.spotifyId)
-                            }?.map {
-                                FetchedImageUrls(it.mediumImageUrl, it.largeImageUrl)
-                            }?.recover {
-                                FetchedImageUrls(null)
-                            }?.getOrNull()
-                        } else {
-                            FetchedImageUrls(null)
-                        }
-                    } else if (useSpotify.first()) {
-                        val spotifyArtists = networkCallWithSemaphore {
-                            Requesters.spotifyRequester.search(
-                                entry.name,
-                                SpotifySearchType.artist,
-                                market = PlatformStuff.mainPrefs.data.map { it.spotifyCountryP }
-                                    .first(),
-                                limit = 3
-                            )
-                        }
-                            ?.map { it.artists?.items.orEmpty() }
-                            ?.recover { emptyList() }
-                            ?.getOrNull()
+                                requester.searchArtists(
+                                    entry.name,
+                                    region = PlatformStuff.mainPrefs.data.map { it.spotifyCountryP }
+                                        .first(),
+                                    limit = 3
+                                )
+                            }
+                                ?.recover { emptyList() }
+                                ?.getOrNull()
+                                .let { artists ->
+                                    val caseInsensitiveMatch = artists?.find {
+                                        it.name.equals(entry.name, ignoreCase = true) &&
+                                                it.image != null
+                                    }
 
-                        val caseInsensitiveMatch = spotifyArtists?.find {
-                            it.name.equals(entry.name, ignoreCase = true) &&
-                                    !it.images.isNullOrEmpty()
-                        }
+                                    val approximateMatch = artists?.firstOrNull()
 
-                        val approximateMatch = spotifyArtists?.firstOrNull()
+                                    val artistItem = if (artistSearchApproximate.first())
+                                        caseInsensitiveMatch ?: approximateMatch
+                                    else
+                                        caseInsensitiveMatch
 
-                        val artistItem = if (spotifyArtistSearchApproximate.first())
-                            caseInsensitiveMatch ?: approximateMatch
-                        else
-                            caseInsensitiveMatch
-
-                        if (artistItem != null)
-                            FetchedImageUrls(artistItem.mediumImageUrl, artistItem.largeImageUrl)
-                        else if (spotifyArtists != null)
-                            FetchedImageUrls(null)
-                        else
+                                    if (artistItem != null)
+                                        FetchedImageUrls(
+                                            artistItem.image?.medium,
+                                            artistItem.image?.large
+                                        )
+                                    else if (artists != null)
+                                        FetchedImageUrls(null)
+                                    else
+                                        null
+                                }
+                        } else
                             null
-                    } else {
-                        null
                     }
                     imageUrls
                 }
@@ -203,7 +200,10 @@ class MusicEntryImageInterceptor : Interceptor {
                                     )
 
                                     val bestAlbumWithArt =
-                                        bestAlbums.firstOrNull { it.artUpdatedAt != null }
+                                        bestAlbums.firstOrNull {
+                                            it.artUpdatedAt != null &&
+                                                    it.artUrl?.contains(StarMapper.STAR_PATTERN) == false
+                                        }
 
                                     bestAlbumWithArt ?: bestAlbums.firstOrNull()
                                 }
@@ -294,15 +294,19 @@ class MusicEntryImageInterceptor : Interceptor {
     }
 
     fun clearCacheForEntry(req: MusicEntryImageReq) {
-        val key = MusicEntryReqKeyer.genKey(req)
-        musicEntryCache.remove(key)
+        val sources: List<MetadataLookupEntity.Source?> = MetadataLookupEntity.Source.entries + null
+        sources.forEach { source ->
+            val key = MusicEntryReqKeyer.genKey(req, source)
+            musicEntryCache.remove(key)
 
-        if (req.musicEntry is Album) {
-            // remove all tracks of the album
+            if (req.musicEntry is Album) {
+                // remove all tracks of the album
+                val nullAlbumKey = key.replaceFirst("|album=${req.musicEntry.name}", "|album=null")
 
-            musicEntryCache.snapshot().keys
-                .filter { it.startsWith(key) }
-                .forEach { musicEntryCache.remove(it) }
+                musicEntryCache.snapshot().keys
+                    .filter { it.startsWith("$key|") || it.startsWith("$nullAlbumKey|") }
+                    .forEach { musicEntryCache.remove(it) }
+            }
         }
     }
 

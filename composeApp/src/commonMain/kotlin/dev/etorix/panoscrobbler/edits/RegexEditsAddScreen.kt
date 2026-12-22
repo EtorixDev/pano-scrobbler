@@ -27,10 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSerializable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +77,7 @@ import dev.etorix.panoscrobbler.utils.redactedMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.SetSerializer
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
@@ -125,7 +126,9 @@ fun RegexEditsAddScreen(
     val regexLearnt by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.regexLearnt }
     val fetchAlbumGlobal by PlatformStuff.mainPrefs.data.collectAsStateWithInitialValue { it.fetchAlbum }
     val name = rememberTextFieldState(regexEdit?.name ?: "")
-    val appItems = rememberSaveable { mutableStateSetOf<AppItem>() }
+    var appItems by rememberSerializable(stateSerializer = SetSerializer(AppItem.serializer())) {
+        mutableStateOf(emptySet())
+    }
     val dao = remember { PanoDb.db.getRegexEditsDao() }
 
     var appItemsInited by rememberSaveable { mutableStateOf(false) }
@@ -233,8 +236,7 @@ fun RegexEditsAddScreen(
     }
 
     ResultEffect<SelectedPackagesResult> { res ->
-        appItems.clear()
-        appItems.addAll(res.checked)
+        appItems = res.checked.toSet()
     }
 
     ResultEffect<FabClickedResult> {
@@ -255,14 +257,12 @@ fun RegexEditsAddScreen(
         if (!appItemsInited) {
             appItemsInited = true
             withContext(Dispatchers.IO) {
-                appItems.addAll(
-                    regexEdit?.appIds?.map {
-                        AppItem(
-                            it,
-                            PlatformStuff.loadApplicationLabel(it)
-                        )
-                    }?.toSet() ?: emptySet()
-                )
+                appItems += regexEdit?.appIds?.map {
+                    AppItem(
+                        it,
+                        PlatformStuff.loadApplicationLabel(it)
+                    )
+                }?.toSet() ?: emptySet()
             }
         }
     }
@@ -595,7 +595,7 @@ fun RegexEditsAddScreen(
                 )
             },
             onAppItemRemoved = {
-                appItems.remove(it)
+                appItems -= it
             }
         )
 
@@ -654,7 +654,7 @@ private fun SearchAndReplacePair(
                     RegexEdit.Field.album to stringResource(Res.string.album),
                     RegexEdit.Field.artist to stringResource(Res.string.artist),
                     RegexEdit.Field.albumArtist to stringResource(Res.string.album_artist)
-                ).filterNot { (_, thisLabel) -> thisLabel == label },
+                ).filterNot { [_, thisLabel] -> thisLabel == label },
                 selected = copyFromField,
                 onItemSelected = onCopyFromSelected,
             )
@@ -857,7 +857,7 @@ private fun CopyFromSelector(
                 }
             )
 
-            itemToTexts.forEach { (item, text) ->
+            itemToTexts.forEach { [item, text] ->
                 item(
                     onClick = {
                         onItemSelected(item)
@@ -955,7 +955,7 @@ private suspend fun areExtractionRulesValid(regexEdit: RegexEdit): Result<Unit> 
         }
     }
 
-    val (trackGroups, albumGroups, artistGroups, albumArtistGroups) = regexEdit.countNamedCaptureGroups().values.toList()
+    val [trackGroups, albumGroups, artistGroups, albumArtistGroups] = regexEdit.countNamedCaptureGroups().values.toList()
 
     val isSuccess =
         trackGroups == 1 && albumGroups <= 1 && artistGroups == 1 && albumArtistGroups <= 1

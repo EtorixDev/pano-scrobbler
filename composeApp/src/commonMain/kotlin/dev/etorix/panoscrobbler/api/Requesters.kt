@@ -27,6 +27,8 @@ import io.ktor.client.plugins.UserAgent
 import io.ktor.client.plugins.cache.HttpCache
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.accept
+import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -34,6 +36,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Parameters
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
@@ -86,11 +89,18 @@ object Requesters {
         }
     }
 
-    val spotifyRequester by lazy { SpotifyRequester() }
-    val itunesRequester by lazy { ItunesRequester() }
-    val deezerRequester by lazy { DeezerRequester() }
+    private val spotifyRequester by lazy { SpotifyRequester() }
+    private val itunesRequester by lazy { ItunesRequester() }
+    private val deezerRequester by lazy { DeezerRequester() }
 
     val lastfmUnauthedRequester by lazy { LastFmUnauthedRequester() }
+
+
+    fun getAltMetadataRequester(source: MetadataLookupEntity.Source) =
+        when (source) {
+            MetadataLookupEntity.Source.deezer -> deezerRequester
+            MetadataLookupEntity.Source.spotify -> spotifyRequester
+        }
 
     private fun createBaseKtorClient(trustAll: Boolean) = invalidatableLazy {
         HttpClient(OkHttp) {
@@ -166,7 +176,7 @@ object Requesters {
             }
 
             install(HttpTimeout) {
-                requestTimeoutMillis = 40 * 1000L
+                requestTimeoutMillis = 60 * 1000L
             }
 
             install(UserAgent) {
@@ -211,9 +221,17 @@ object Requesters {
                     if (response.status.isSuccess()) return@validateResponse
                     try {
                         val errorResponse = response.parseJsonBody<ApiErrorResponse>()
-                        throw ApiException(errorResponse.code, errorResponse.message)
+                        throw ApiException(
+                            errorResponse.code,
+                            errorResponse.message,
+                            httpStatus = response.status.value,
+                        )
                     } catch (e: SerializationException) {
-                        throw ApiException(response.status.value, response.status.description)
+                        throw ApiException(
+                            response.status.value,
+                            response.status.description,
+                            httpStatus = response.status.value,
+                        )
                     }
                 }
             }
@@ -252,7 +270,11 @@ object Requesters {
                 Result.success(body)
             } catch (e: SerializationException) {
                 val errorResponse = resp.parseJsonBody<ApiErrorResponse>()
-                throw ApiException(errorResponse.code, errorResponse.message)
+                throw ApiException(
+                    errorResponse.code,
+                    errorResponse.message,
+                    httpStatus = resp.status.value,
+                )
             }
         }
     } catch (e: CancellationException) {
@@ -279,7 +301,11 @@ object Requesters {
                 Result.success(body)
             } catch (e: SerializationException) {
                 val errorResponse = resp.parseJsonBody<ApiErrorResponse>()
-                throw ApiException(errorResponse.code, errorResponse.message)
+                throw ApiException(
+                    errorResponse.code,
+                    errorResponse.message,
+                    httpStatus = resp.status.value,
+                )
             }
         }
     } catch (e: CancellationException) {
@@ -327,7 +353,11 @@ object Requesters {
                 Result.success(pr)
             } catch (e: SerializationException) {
                 val errorResponse = resp.parseJsonBody<ApiErrorResponse>()
-                throw ApiException(errorResponse.code, errorResponse.message)
+                throw ApiException(
+                    errorResponse.code,
+                    errorResponse.message,
+                    httpStatus = resp.status.value,
+                )
             }
         }
     } catch (e: CancellationException) {
@@ -342,12 +372,25 @@ object Requesters {
 
     suspend fun HttpClient.postString(
         url: String,
+        formParameters: Map<String, String>,
         body: String,
     ): String {
         return withContext(Dispatchers.IO) {
             post(url) {
-                contentType(ContentType.Application.Json)
-                setBody(body)
+                accept(ContentType.Application.Json)
+
+                if (formParameters.isNotEmpty()) {
+                    setBody(
+                        FormDataContent(Parameters.build {
+                            formParameters.forEach { [k, v] ->
+                                append(k, v)
+                            }
+                        })
+                    )
+                } else {
+                    contentType(ContentType.Application.Json)
+                    setBody(body)
+                }
             }
                 .bodyAsText()
         }
@@ -370,7 +413,7 @@ object Requesters {
     fun reportRateLimitErrors(e: ApiException) {
         // surface rate limit failures in logs so they can be included in manual bug reports
         if (e.code in arrayOf(29, 9, 429)) {
-            Logger.w(e) { e.description }
+            Logger.e(e) { e.description }
         }
     }
 }

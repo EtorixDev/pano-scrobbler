@@ -10,6 +10,7 @@ lastfm.secret=
 # Optional: Spotify client credentials for Spotify-backed artist image / album art features
 # in self-built copies. Value is base64(client_id:client_secret).
 # // https://developer.spotify.com/dashboard/
+# optional. Deezer will still work if missing
 spotify.refreshToken=<base64 encoded client_id:client_secret>
 
 # Local Android SDK path.

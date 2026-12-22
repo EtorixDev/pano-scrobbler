@@ -13,7 +13,6 @@ import dev.etorix.panoscrobbler.icons.Icons
 import dev.etorix.panoscrobbler.icons.Mic
 import dev.etorix.panoscrobbler.icons.MusicNote
 import dev.etorix.panoscrobbler.icons.Refresh
-import dev.etorix.panoscrobbler.utils.PlatformStuff
 import org.jetbrains.compose.resources.StringResource
 import pano_scrobbler.composeapp.generated.resources.Res
 import pano_scrobbler.composeapp.generated.resources.albums
@@ -45,7 +44,7 @@ sealed class PanoTab(
 
     data object Scrobbles : PanoTab(titleRes = Res.string.scrobbles, icon = Icons.History),
         HasSubtabs {
-        enum class ScrobblesType {
+        enum class ScrobblesSubTabType {
             REFRESH,
             RECENTS,
             LOVED,
@@ -53,19 +52,16 @@ sealed class PanoTab(
             RANDOM,
         }
 
-        override val subTabs = listOfNotNull(
-            if (PlatformStuff.isDesktop || PlatformStuff.isTv)
-                Subtab(ScrobblesType.REFRESH.ordinal, Icons.Refresh, Res.string.reload)
-            else
-                null,
-            Subtab(ScrobblesType.RECENTS.ordinal, Icons.History, Res.string.recents),
-            Subtab(ScrobblesType.LOVED.ordinal, Icons.Favorite, Res.string.loved),
+        override val subTabs = listOf(
+            Subtab(ScrobblesSubTabType.REFRESH.ordinal, Icons.Refresh, Res.string.reload),
+            Subtab(ScrobblesSubTabType.RECENTS.ordinal, Icons.History, Res.string.recents),
+            Subtab(ScrobblesSubTabType.LOVED.ordinal, Icons.Favorite, Res.string.loved),
             Subtab(
-                ScrobblesType.TIME_JUMP.ordinal,
+                ScrobblesSubTabType.TIME_JUMP.ordinal,
                 getPeriodTypeIcon(TimePeriodType.CUSTOM),
                 Res.string.time_jump
             ),
-            Subtab(ScrobblesType.RANDOM.ordinal, Icons.Casino, Res.string.random_text)
+            Subtab(ScrobblesSubTabType.RANDOM.ordinal, Icons.Casino, Res.string.random_text)
         )
     }
 

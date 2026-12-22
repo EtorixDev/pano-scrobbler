@@ -7,8 +7,7 @@ import dev.etorix.panoscrobbler.pref.MainPrefs
 import dev.etorix.panoscrobbler.utils.DesktopStuff
 
 actual fun WebViewVM.platformClear() {
-    if (DesktopWebView.inited)
-        DesktopWebView.closeP()
+    DesktopWebView.closeP(callbackUrlAndCookies)
 }
 
 actual fun WebViewVM.platformInit() {
@@ -19,8 +18,9 @@ actual fun WebViewVM.platformInit() {
 
     try {
         DesktopWebView.load()
-        DesktopWebView.init()
-        DesktopWebView.setCallbackFlow(callbackUrlAndCookies)
+        if (!DesktopStuff.IS_WINDOWS) {
+            DesktopWebView.init()
+        }
     } catch (e: UnsatisfiedLinkError) {
         Logger.e(e) { "WebView unavailable" }
         loginState.value = WebViewLoginState.Unavailable

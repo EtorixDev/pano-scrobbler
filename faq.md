@@ -59,7 +59,7 @@ entirely, from settings.
 It is not possible to edit scrobbles older than 14 days using this app, regardless of whether you
 have a last.fm pro subscription, due to the method used for editing.
 
-### [desktop] Discord Rich Presence does not work
+### Discord Rich Presence does not work
 
 - Check your activity privacy settings (Discord settings > Activity Privacy). "Share my activity"
   should be enabled. Check if "Where I share activity" settings are correct.
@@ -70,13 +70,12 @@ have a last.fm pro subscription, due to the method used for editing.
 
 ### Pictures of some artists are missing even though they have a picture on last.fm
 
-Artist pictures are sourced from Spotify because the last.fm API does not provide them. Due to the
-implementation, the artist's name must have an exact match on Spotify. Sometimes, language
-differences between the name on last.fm vs Spotify cause this issue.
+Artist pictures are sourced from Spotify or Deezer, based on your choice, because the last.fm API
+does not provide them. Due to the implementation, the artist's name must have an exact match.
+Sometimes, language differences between the name on last.fm can cause this issue.
 
 As a workaround, you can enable "Approximate search for artist images". Note that this might give
-you wrong images for some artists. You can also choose your own mapping to Spotify pictures or
-choose your own from gallery.
+you wrong images for some artists. You can also choose your own mappings or files from gallery.
 
 ### Pictures of some tracks are missing in the charts screen
 
@@ -119,8 +118,7 @@ music player's app info and tap on "Clear defaults".
 ### [android] Where is the scrobble from mic feature?
 
 In-app scrobble from mic has been removed, in favor of scrobbling from Shazam/AutoShazam, Audile,
-Ambient Music Mod and Pixel's Now Playing (before the March 2026 Pixel Feature Drop). Scrobbling the
-new Pixel Now Playing app is possible only with root and the Xposed module, Public Compute Services.
+Ambient Music Mod and Pixel's Now Playing.
 
 ### [android] Where are the Tasker intents?
 

@@ -45,8 +45,7 @@ object DesktopStuff {
 
     val noUpdateCheck: Boolean
         get() = IS_LINUX && System.getenv("APPDIR").isNullOrEmpty() ||
-                cmdlineArgs.noUpdateCheck
-
+                (::cmdlineArgs.isInitialized && cmdlineArgs.noUpdateCheck)
     fun parseCmdlineArgs(args: Array<String>): CmdlineArgs {
         var minimized = false
         var dataDir: String? = null

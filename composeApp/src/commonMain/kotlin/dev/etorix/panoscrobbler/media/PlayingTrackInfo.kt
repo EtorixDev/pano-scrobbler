@@ -1,6 +1,8 @@
 package dev.etorix.panoscrobbler.media
 
+import dev.etorix.panoscrobbler.api.lastfm.FULL_ARTIST_CREDIT_TAG
 import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
+import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainzMbidResolver
 import dev.etorix.panoscrobbler.utils.MetadataUtils
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import kotlinx.serialization.Serializable
@@ -25,13 +27,12 @@ class PlayingTrackInfo(
 
     @JvmInline
     @Serializable
-    value class ArtUrlState(private val value: String?) {
-        val url: String? get() = value.takeUnless { canFetch }
-        val canFetch: Boolean get() = value == "can_fetch"
+    value class ArtUrlState(private val _url: String?) {
+        val url: String?
+            get() = _url
 
         companion object {
             val None = ArtUrlState(null)
-            val CanFetch = ArtUrlState("can_fetch")
         }
     }
 
@@ -59,6 +60,7 @@ class PlayingTrackInfo(
     var trackNumber: Int = 0
         private set
 
+    // https URLs only
     var artUrlState: ArtUrlState = ArtUrlState.None
         private set
     val artUrl: String? get() = artUrlState.url
@@ -67,14 +69,21 @@ class PlayingTrackInfo(
     var normalizedUrlHost: String? = null
         private set
 
-    private var msid: String? = null
-
     var durationMillis: Long = 0
         private set
 
     private var extraTags: Map<String, String> = emptyMap()
 
     var hash: Int = 0
+        private set
+
+    var trackGeneration: Long = 0L
+        private set
+
+    var localAlbumArtMetaHash: Int = 0
+        private set
+
+    var localAlbumArtHash: Long = 0
         private set
 
     var isPlaying: Boolean = false
@@ -85,6 +94,9 @@ class PlayingTrackInfo(
         private set
 
     var userLoved: Boolean = false
+        private set
+
+    var userLovedMayEcho: Boolean = false
         private set
 
     // cached values
@@ -118,10 +130,11 @@ class PlayingTrackInfo(
         trackNumber: Int,
         durationMillis: Long,
         normalizedUrlHost: String?,
-        artUrl: String?,
         extraTags: Map<String, String>,
         setPlayStartTime: Boolean = true,
     ) {
+        val prevHash = hash
+
         origArtist = artist
         this.artist = artist
         origTitle = title
@@ -136,27 +149,32 @@ class PlayingTrackInfo(
         hash = Objects.hash(albumArtist, artist, album, title, appId, notiKey)
         this.normalizedUrlHost = normalizedUrlHost
 
-        this.artUrlState = ArtUrlState(artUrl)
-        originalArtworkBeforeEdit = null
+        if (prevHash != hash) { // don't clear cover art for repeats
+            trackGeneration++
+            artUrlState = ArtUrlState.None
+            localAlbumArtHash = 0
+            localAlbumArtMetaHash = 0
+            originalArtworkBeforeEdit = null
+        }
 
         this.extraTags = extraTags.toMap()
 
-        scrobbledState = ScrobbledState.NONE
         scrobbleTimestamp = null
         lastKnownPlaybackPositionMillis = -1L
-        msid = null
         if (setPlayStartTime) {
+            timePlayed = 0L
             playStartTime = if (isPlaying) System.currentTimeMillis() else 0L
             segmentStartTime = if (isBuffering) 0L else playStartTime
+        }
+
+        // if a radio station session disappears and reappears, don't count that as a repeat
+        if (prevHash != 0 || durationMillis > 0 || hash != lastScrobbleHash && lastScrobbleHash != 0) {
+            scrobbledState = ScrobbledState.NONE
         }
     }
 
     fun setArtUrl(artUrl: String?) {
         artUrlState = ArtUrlState(artUrl)
-    }
-
-    fun setArtUrlState(state: ArtUrlState) {
-        artUrlState = state
     }
 
     fun updateDuration(durationMillis: Long) {
@@ -226,6 +244,7 @@ class PlayingTrackInfo(
             albumArtist = MetadataUtils.sanitizeAlbumArtist(origAlbumArtist)
             userPlayCount = 0
             userLoved = false
+            userLovedMayEcho = false
             scrobbledState = ScrobbledState.PREPARED
         }
 
@@ -246,6 +265,11 @@ class PlayingTrackInfo(
         this.userLoved = userLoved
     }
 
+    fun loved(userLoved: Boolean, mayEcho: Boolean) {
+        this.userLoved = userLoved
+        this.userLovedMayEcho = mayEcho
+    }
+
     fun resetTimePlayed() {
         timePlayed = 0L
         playStartTime = System.currentTimeMillis()
@@ -253,6 +277,7 @@ class PlayingTrackInfo(
     }
 
     fun resetMetadata() {
+        val restoredArtwork = originalArtworkBeforeEdit
         putOriginals(
             artist = origArtist,
             title = origTitle,
@@ -261,9 +286,12 @@ class PlayingTrackInfo(
             trackNumber = trackNumber,
             durationMillis = durationMillis,
             normalizedUrlHost = normalizedUrlHost,
-            artUrl = (originalArtworkBeforeEdit ?: artUrlState).url,
-            extraTags = extraTags,
+            extraTags = extraTags.withoutDerivedExtraTags(),
         )
+        if (restoredArtwork != null) {
+            artUrlState = restoredArtwork
+            originalArtworkBeforeEdit = null
+        }
     }
 
     fun addTimePlayed() {
@@ -312,15 +340,20 @@ class PlayingTrackInfo(
         timestamp = scrobbleTimestamp ?: playStartTime,
         duration = durationMillis.takeIf { it > 0 },
         appId = appId,
-        extraTags = extraTags,
+        extraTags = extraTags.let {
+            if (useOriginals)
+                it.withoutDerivedExtraTags()
+            else
+                it
+        },
     )
 
     fun toTrackPlayingEvent() = PlayingTrackNotifyEvent.TrackPlaying(
         notiKey = notiKey,
         scrobbleData = toScrobbleData(false),
         origScrobbleData = toScrobbleData(true),
-        msid = msid,
         hash = hash,
+        localAlbumArtHash = localAlbumArtHash,
         nowPlaying = scrobbledState < ScrobbledState.SCROBBLE_SUBMITTED,
         userLoved = userLoved,
         userPlayCount = userPlayCount,
@@ -340,8 +373,7 @@ class PlayingTrackInfo(
         album = scrobbleData.album.orEmpty()
         albumArtist = scrobbleData.albumArtist.orEmpty()
         scrobbleTimestamp = scrobbleData.timestamp
-        extraTags = scrobbleData.extraTags.toMap()
-        msid = null
+        extraTags = scrobbleData.extraTags - ListenBrainzMbidResolver.RECORDING_MSID
         scrobbled()
     }
 
@@ -353,8 +385,10 @@ class PlayingTrackInfo(
         title = sd.track
         album = sd.album.orEmpty()
         artist = sd.artist
+        sd.extraTags[FULL_ARTIST_CREDIT_TAG]?.let { extraTags = extraTags + (FULL_ARTIST_CREDIT_TAG to it) }
         albumArtist = sd.albumArtist.orEmpty()
         userLoved = loved
+        userLovedMayEcho = false
 
         scrobbledState = if (additionalMetadataFetched)
             ScrobbledState.ADDITIONAL_METADATA_FETCHED
@@ -362,9 +396,15 @@ class PlayingTrackInfo(
             ScrobbledState.PREPROCESSED
     }
 
+    fun putLocalAlbumArtHash(metaHash: Int, contentHash: Long) {
+        localAlbumArtMetaHash = metaHash
+        localAlbumArtHash = contentHash
+    }
+
     fun nowPlayingSubmitted(msid: String?) {
         scrobbledState = ScrobbledState.NOW_PLAYING_SUBMITTED
-        this.msid = msid
+        if (msid != null)
+            extraTags = extraTags + (ListenBrainzMbidResolver.RECORDING_MSID to msid)
     }
 
     fun scrobbled() {
@@ -376,6 +416,9 @@ class PlayingTrackInfo(
     }
 
     override fun toString(): String {
-        return "PlayingTrackInfo(appId='$appId', notiKey='$notiKey', title='$title', origTitle='$origTitle', album='$album', origAlbum='$origAlbum', artist='$artist', origArtist='$origArtist', albumArtist='$albumArtist', origAlbumArtist='$origAlbumArtist', trackNumber=$trackNumber, artUrl=$artUrl, normalizedUrlHost=$normalizedUrlHost, msid=$msid, durationMillis=$durationMillis, hash=${hash.toHexString()}, isPlaying=$isPlaying, userPlayCount=$userPlayCount, userLoved=$userLoved, timelineStartTime=$timelineStartTime, playStartTime=$playStartTime, scrobbledState=$scrobbledState, timePlayed=$timePlayed, lastScrobbleHash=${lastScrobbleHash.toHexString()})"
+        return "PlayingTrackInfo(appId='$appId', notiKey='$notiKey', title='$title', origTitle='$origTitle', album='$album', origAlbum='$origAlbum', artist='$artist', origArtist='$origArtist', albumArtist='$albumArtist', origAlbumArtist='$origAlbumArtist', trackNumber=$trackNumber, artUrl=$artUrlState, normalizedUrlHost=$normalizedUrlHost, durationMillis=$durationMillis, hash=${hash.toHexString()}, isPlaying=$isPlaying, userPlayCount=$userPlayCount, userLoved=$userLoved, userLovedMayEcho=$userLovedMayEcho, timelineStartTime=$timelineStartTime, playStartTime=$playStartTime, scrobbledState=$scrobbledState, timePlayed=$timePlayed, lastScrobbleHash=${lastScrobbleHash.toHexString()})"
     }
 }
+
+internal fun Map<String, String>.withoutDerivedExtraTags(): Map<String, String> =
+    filterKeys { it != FULL_ARTIST_CREDIT_TAG && it != ListenBrainzMbidResolver.RECORDING_MSID }

@@ -8,11 +8,12 @@ import co.touchlab.kermit.Logger
 import dev.etorix.panoscrobbler.BuildKonfig
 import dev.etorix.panoscrobbler.api.DrawerData
 import dev.etorix.panoscrobbler.api.Scrobblables
+import dev.etorix.panoscrobbler.api.UserAccountSerializable
 import dev.etorix.panoscrobbler.api.UserCached
 import dev.etorix.panoscrobbler.api.lastfm.ApiException
+import dev.etorix.panoscrobbler.api.teal.Teal
 import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.edits.EditScrobbleUtils
-import dev.etorix.panoscrobbler.pref.AppItem
 import dev.etorix.panoscrobbler.ui.PanoSnackbarVisuals
 import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff
@@ -21,48 +22,36 @@ import dev.etorix.panoscrobbler.work.CommonWorkState
 import dev.etorix.panoscrobbler.work.DigestWork
 import dev.etorix.panoscrobbler.work.DigestWorker
 import dev.etorix.panoscrobbler.work.PendingScrobblesWork
+import dev.etorix.panoscrobbler.work.UpdaterWork
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
-import java.util.Calendar
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
-class MainViewModel : ViewModel() {
+class MainViewModel(val isMainUi: Boolean = true) : ViewModel() {
 
     val drawerDataMap = mutableStateMapOf<UserCached, DrawerData>()
-
-    private val _pullToRefreshTriggered = MutableSharedFlow<Int>()
-
-    private val _selectedPackages = MutableSharedFlow<Pair<List<AppItem>, List<AppItem>>>()
-    val selectedPackages = _selectedPackages.asSharedFlow()
-
-    val isItChristmas by lazy {
-        val cal = Calendar.getInstance()
-        BuildKonfig.DEBUG ||
-                (cal.get(Calendar.MONTH) == Calendar.DECEMBER && cal.get(Calendar.DAY_OF_MONTH) >= 24) ||
-                (cal.get(Calendar.MONTH) == Calendar.JANUARY && cal.get(Calendar.DAY_OF_MONTH) <= 5)
-    }
 
     val editScrobbleUtils = EditScrobbleUtils(viewModelScope)
 
     private val _scrobblerStateFlow = MutableStateFlow<ScrobblerState>(ScrobblerState.Unknown)
     val scrobblerStateFlow = _scrobblerStateFlow.asStateFlow()
+    private var loadDrawerDataJob: Job? = null
 
     init {
         Stuff.globalExceptionFlow.map { e ->
             if (BuildKonfig.DEBUG)
                 e.printStackTrace()
 
-            if (e is ApiException && e.code != 504) { // suppress cache not found exceptions
+            if ((e is ApiException && e.code != 504) || Teal.isPermanentPlayError(e)) { // suppress cache not found exceptions
                 Stuff.globalSnackbarFlow.emit(
                     PanoSnackbarVisuals(
                         message = e.redactedMessage,
@@ -79,7 +68,7 @@ class MainViewModel : ViewModel() {
         if (!PlatformStuff.isDesktop && !PlatformStuff.isTv)
             viewModelScope.launch {
                 if (DigestWork.state().first() == null) {
-                    val (nextWeek, nextMonth) = DigestWorker.nextWeekAndMonth()
+                    val [nextWeek, nextMonth] = DigestWorker.nextWeekAndMonth()
 
                     DigestWork.schedule(
                         nextWeek,
@@ -88,22 +77,41 @@ class MainViewModel : ViewModel() {
                 }
             }
 
-        // schedule pending scrobbles work on UI start
-        viewModelScope.launch {
-            val force = PanoDb.db.getPendingScrobblesDao().canForceRetry()
-            val hasPending = if (!force)
-                PanoDb.db.getPendingScrobblesDao().count() > 0
-            else
-                true
+        if (isMainUi) {
+            // schedule pending scrobbles work on UI start
+            viewModelScope.launch {
+                val force = PanoDb.db.getPendingScrobblesDao().canForceRetry()
+                val hasPending = if (!force)
+                    PanoDb.db.getPendingScrobblesDao().count() > 0
+                else
+                    true
 
-            val isRunning = PendingScrobblesWork.state().first() == CommonWorkState.RUNNING
+                val isRunning = PendingScrobblesWork.state().first() == CommonWorkState.RUNNING
 
-            if (hasPending && !isRunning) {
-                PendingScrobblesWork.schedule(force)
+                if (hasPending && !isRunning) {
+                    PendingScrobblesWork.schedule(force)
+                }
+            }
+
+            updateScrobblerServiceState(true)
+
+            if (!PlatformStuff.isDesktop && !PlatformStuff.noUpdateCheck && !PlatformStuff.isTv) {
+                viewModelScope.launch {
+                    delay(2.seconds)
+
+                    if (PlatformStuff.mainPrefs.data.map {
+                            it.autoUpdates
+                                    &&
+                                    (System.currentTimeMillis() -
+                                            (it.lastUpdateCheckTime
+                                                ?: 0)) > 12.hours.inWholeMilliseconds
+                        }.first()
+                    ) {
+                        UpdaterWork.schedule(true)
+                    }
+                }
             }
         }
-
-        updateScrobblerServiceState(true)
     }
 
     fun updateScrobblerServiceState(requestRebind: Boolean) {
@@ -130,47 +138,60 @@ class MainViewModel : ViewModel() {
     override fun onCleared() {
     }
 
-    fun notifyPullToRefresh(id: Int) {
-        viewModelScope.launch {
-            _pullToRefreshTriggered.emit(id)
-        }
-    }
-
-
-    fun getPullToRefreshTrigger(id: Int) =
-        _pullToRefreshTriggered
-            .filter { it == id }
-            .map { }
-
-    suspend fun loadDrawerData(user: UserCached) {
-        if (user in drawerDataMap)
-            delay(2.seconds)
-
-        if (user.isSelf) {
-            PlatformStuff.mainPrefs.data.map {
-                it.drawerData[it.currentAccountType]
-            }.first()?.let { drawerDataMap[user] = it }
-        }
-
-        Scrobblables.current?.loadDrawerData(user.name)?.onSuccess { drawerData ->
-            if (user.isSelf) {
-                PlatformStuff.mainPrefs.updateData { prefs ->
-                    prefs.copy(
-                        drawerData = prefs.drawerData + (prefs.currentAccountType to drawerData),
-                        scrobbleAccounts = prefs.scrobbleAccounts.map { account ->
-                            if (account.type == prefs.currentAccountType &&
-                                drawerData.profilePicUrl != null &&
-                                drawerData.profilePicUrl != account.user.largeImage
-                            ) {
-                                account.copy(user = account.user.copy(largeImage = drawerData.profilePicUrl))
-                            } else {
-                                account
-                            }
-                        }
-                    )
-                }
+    fun loadDrawerData(user: UserCached) {
+        loadDrawerDataJob?.cancel()
+        loadDrawerDataJob = viewModelScope.launch {
+            val scrobblable = Scrobblables.current ?: return@launch
+            val targetAccount = scrobblable.userAccount
+            val isSelf = targetAccount.user.name == user.name && targetAccount.user.url == user.url
+            val matchesTargetAccount: (UserAccountSerializable) -> Boolean = { account ->
+                account.type == targetAccount.type &&
+                    account.user.name == targetAccount.user.name &&
+                    account.apiRoot == targetAccount.apiRoot
             }
-            drawerDataMap[user] = drawerData
+            val exists = user in drawerDataMap
+
+            if (exists)
+                delay(2.seconds)
+
+            if (isSelf) {
+                val prefs = PlatformStuff.mainPrefs.data.first()
+                if (prefs.scrobbleAccounts.none(matchesTargetAccount)) {
+                    return@launch
+                }
+                prefs.drawerData[targetAccount.type]?.let { drawerDataMap[user] = it }
+            }
+
+            scrobblable
+                .loadDrawerData(user.name)
+                ?.onSuccess { dd ->
+                    var shouldStoreInMap = true
+                    if (isSelf) {
+                        PlatformStuff.mainPrefs.updateData { p ->
+                            if (p.scrobbleAccounts.none(matchesTargetAccount)) {
+                                shouldStoreInMap = false
+                                return@updateData p
+                            }
+                            p.copy(
+                                drawerData = p.drawerData + (targetAccount.type to dd),
+                                scrobbleAccounts = p.scrobbleAccounts.map {
+                                    if (matchesTargetAccount(it) &&
+                                        dd.profilePicUrl != null &&
+                                        dd.profilePicUrl != it.user.largeImage
+                                    ) {
+                                        val u = it.user.copy(largeImage = dd.profilePicUrl)
+                                        it.copy(user = u)
+                                    } else {
+                                        it
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    if (shouldStoreInMap) {
+                        drawerDataMap[user] = dd
+                    }
+                }
         }
     }
 

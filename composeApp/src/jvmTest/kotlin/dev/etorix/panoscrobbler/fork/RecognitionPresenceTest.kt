@@ -18,7 +18,7 @@ class RecognitionPresenceTest {
 
     private fun track(key: String, hasMediaSession: Boolean): PlayingTrackInfo {
         return PlayingTrackInfo(key, key, null, hasMediaSession).apply {
-            putOriginals("Artist", "Track", "Album", "Artist", 1, 120_000, null, null, emptyMap())
+            putOriginals("Artist", "Track", "Album", "Artist", 1, 120_000, null, emptyMap())
             prepareForScrobbling()
             putPreprocessedData(toScrobbleData(false), false, true)
         }

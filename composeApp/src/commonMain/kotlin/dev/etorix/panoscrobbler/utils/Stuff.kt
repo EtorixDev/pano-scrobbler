@@ -83,7 +83,7 @@ object Stuff {
     const val MAX_HISTORY_ITEMS = 20
     const val DEFAULT_PAGE_SIZE = 100
     const val SCROBBLE_SOURCE_THRESHOLD = 1000L
-    const val BLUR_BACKDROP_RADIUS_DP = 12
+    const val BLUR_BACKDROP_RADIUS_DP = 3
     const val BLUR_FROSTED_RADIUS_DP = 36
 
     const val LASTFM_API_ROOT = "https://ws.audioscrobbler.com/2.0/"
@@ -154,23 +154,19 @@ object Stuff {
     const val PACKAGE_APPLE_MUSIC_CLASSICAL = "com.apple.android.music.classical"
     const val PACKAGE_TIDAL = "com.aspiro.tidal"
     const val PACKAGE_OMNIA = "com.rhmsoft.omnia"
+    const val PACKAGE_BITCHORD = "com.music.bitchord"
+    const val PACKAGE_DIAL = "com.steeben.dial"
     const val PACKAGE_CHROMECAST_PLAYER = "com.google.android.apps.mediashell"
     const val PACKAGE_APPLE_MUSIC_WIN_EXE = "AppleMusic.exe"
     const val PACKAGE_APPLE_MUSIC_WIN_STORE = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App"
     const val PACKAGE_ITUNES_SMTC_WIN_EXE = "iTunes.SMTC.exe"
     const val PACKAGE_ITUNES_SMTC_WIN_STORE =
         "49586DaveAntoine.MediaControllerforiTunes_9bzempp7dntjg!App"
-    const val HOST_APPLE_MUSIC = "music.apple.com"
-    const val HOST_YOUTUBE_MUSIC = "music.youtube.com"
-    const val HOST_YOUTUBE = "youtube.com"
     const val PACKAGE_KDE_CONNECT_LINUX = "org.mpris.MediaPlayer2.kdeconnect"
     const val PACKAGE_FIREFOX_WIN = "308046B0AF4A39CB"
     const val PACKAGE_DEEZER_WIN = "com.deezer.deezer-desktop"
     const val PACKAGE_DEEZER_WIN_EXE = "Deezer.exe"
     const val PACKAGE_DEEZER_WIN_STORE = "Deezer.62021768415AF_q7m17pa7q8kj0!Deezer.Music"
-    const val PACKAGE_TIDAL_WIN_EXE = "TIDAL.exe"
-    const val PACKAGE_TIDAL_WIN = "com.squirrel.TIDAL.TIDAL"
-    const val PACKAGE_TIDAL_WIN_STORE = "WiMPMusic.27241E05630EA_kn85bz84x7te4!TIDAL"
 
     const val METADATA_KEY_AM_ARTIST_ID = "com.apple.android.music.playback.metadata.ARTIST_ID"
     const val METADATA_KEY_YOUTUBE_WIDTH =
@@ -196,6 +192,7 @@ object Stuff {
         "com.mrsep.musicrecognizer.result",
         "com.mrsep.musicrecognizer.foreground_result",
         "com.mrsep.musicrecognizer.enqueued_result",
+        "com.mrsep.musicrecognizer.auto_recognition_match",
     )
 
     const val HOMEPAGE_URL = "https://github.com/EtorixDev/pano-scrobbler"
@@ -297,8 +294,8 @@ object Stuff {
         PlatformStuff.mainPrefs.updateData { it.copy(receipt = r, receiptSignature = s) }
     }
 
-    suspend fun httpPost(url: String, body: String) =
-        Requesters.baseKtorClient.postString(url, body)
+    suspend fun httpPost(url: String, formParameters: Map<String, String>, body: String) =
+        Requesters.baseKtorClient.postString(url, formParameters, body)
 
     suspend fun initializeMainPrefsCache(): MainPrefs {
         return if (mainPrefsCachedValue.version == 0)

@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import dev.etorix.panoscrobbler.BuildKonfig
 import dev.etorix.panoscrobbler.icons.Casino
 import dev.etorix.panoscrobbler.icons.CheckCircleFilled
 import dev.etorix.panoscrobbler.icons.Icons
@@ -55,22 +54,19 @@ import dev.etorix.panoscrobbler.utils.PlatformStuff
 import dev.etorix.panoscrobbler.utils.Stuff.collectAsStateWithInitialValue
 import org.jetbrains.compose.resources.stringResource
 import pano_scrobbler.composeapp.generated.resources.Res
-import pano_scrobbler.composeapp.generated.resources.alpha_notice
 import pano_scrobbler.composeapp.generated.resources.appwidget_alpha
 import pano_scrobbler.composeapp.generated.resources.auto
-import pano_scrobbler.composeapp.generated.resources.blur
-import pano_scrobbler.composeapp.generated.resources.blur_main_window
 import pano_scrobbler.composeapp.generated.resources.blur_notice
-import pano_scrobbler.composeapp.generated.resources.blur_sub_window
+import pano_scrobbler.composeapp.generated.resources.blur_window
 import pano_scrobbler.composeapp.generated.resources.contrast
 import pano_scrobbler.composeapp.generated.resources.dark
-import pano_scrobbler.composeapp.generated.resources.experimental
 import pano_scrobbler.composeapp.generated.resources.high
 import pano_scrobbler.composeapp.generated.resources.light
 import pano_scrobbler.composeapp.generated.resources.low
 import pano_scrobbler.composeapp.generated.resources.medium
 import pano_scrobbler.composeapp.generated.resources.palette_cmf
 import pano_scrobbler.composeapp.generated.resources.palette_expressive
+import pano_scrobbler.composeapp.generated.resources.palette_monochrome
 import pano_scrobbler.composeapp.generated.resources.palette_tonal_spot
 import pano_scrobbler.composeapp.generated.resources.palette_vibrant
 import pano_scrobbler.composeapp.generated.resources.random_text
@@ -92,7 +88,6 @@ fun ThemeChooserScreen(
             contrastMode = persistedPrefs.themeContrast,
             alpha = persistedPrefs.themeAlpha,
             blurMainWindow = persistedPrefs.themeBlurMainWindow,
-            blurSubWindow = persistedPrefs.themeBlurSubWindow,
         )
     }
     LaunchedEffect(persistedSettings) {
@@ -108,6 +103,8 @@ fun ThemeChooserScreen(
     val alphaIntPercent = (alpha * 100).toInt()
     val themeAttributes = LocalThemeAttributes.current
     val enableExperimental = false // todo testing only
+
+    val colorsEnabled = previewSettings.themeStyle != PaletteStyle.Monochrome
 
     val previewColors =
         remember(themeAttributes.isDark, themeAttributes.style, themeAttributes.contrastMode) {
@@ -131,7 +128,6 @@ fun ThemeChooserScreen(
             themeContrast = previewSettings.contrastMode,
             themeAlpha = previewSettings.alpha,
             themeBlurMainWindow = previewSettings.blurMainWindow,
-            themeBlurSubWindow = previewSettings.blurSubWindow,
         ).block()
         ThemePreviewController.updatePreview(
             previewSettings.copy(
@@ -144,7 +140,6 @@ fun ThemeChooserScreen(
                 contrastMode = updated.themeContrast,
                 alpha = updated.themeAlpha,
                 blurMainWindow = updated.themeBlurMainWindow,
-                blurSubWindow = updated.themeBlurSubWindow,
             )
         )
     }
@@ -226,7 +221,7 @@ fun ThemeChooserScreen(
                     copy(themeHue = it, themeDynamic = false, themeRandom = false)
                 }
             },
-            enabled = true,
+            enabled = colorsEnabled,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp)
@@ -253,7 +248,7 @@ fun ThemeChooserScreen(
                             )
                         }
                     },
-                    enabled = true,
+                    enabled = colorsEnabled,
                 )
             }
 
@@ -272,7 +267,7 @@ fun ThemeChooserScreen(
                             }
                         }
                     },
-                    enabled = true,
+                    enabled = colorsEnabled,
                 )
             }
 
@@ -292,43 +287,20 @@ fun ThemeChooserScreen(
                         ThemeUtils.randomizeHue()
                     }
                 },
-                enabled = true,
+                enabled = colorsEnabled,
             )
         }
 
-        if (BuildKonfig.DEBUG && !PlatformStuff.isTv) {
-            val state = rememberSliderState(
-                value = alpha,
-                trackRange = MainPrefs.PREF_MIN_ALPHA..1f,
-                steps = 9,
-            )
-            LaunchedEffect(alpha) {
-                state.value = alpha
-            }
-            Text(
-                text = stringResource(Res.string.appwidget_alpha) +
-                        ": ${"%.0f".format(alpha * 100)}%",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Slider(
-                state = state,
-                onValueChange = { value ->
-                    state.value = value
-                    save { copy(themeAlpha = value) }
-                },
-            )
-        }
-
-        if (enableExperimental && !PlatformStuff.isTv) {
+        if (!PlatformStuff.isTv) {
             Column(
                 modifier = Modifier
                     .align(Alignment.Start)
             ) {
-                Text(
-                    text = "ⓘ " + stringResource(Res.string.experimental) + ":",
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                )
+//                Text(
+//                    text = stringResource(Res.string.experimental) + ":",
+//                    modifier = Modifier
+//                        .padding(horizontal = 16.dp)
+//                )
 
                 if (PlatformStuff.supportsBlur) {
                     Row(
@@ -338,13 +310,13 @@ fun ThemeChooserScreen(
 //                            .fillMaxWidth()
                             .padding(horizontal = 16.dp)
                     ) {
-                        Text(
-                            text = stringResource(Res.string.blur),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+//                        Text(
+//                            text = stringResource(Res.string.blur),
+//                            style = MaterialTheme.typography.bodyLarge,
+//                        )
 
                         LabeledCheckbox(
-                            text = stringResource(Res.string.blur_main_window),
+                            text = stringResource(Res.string.blur_window),
                             checked = themeAttributes.blurMainWindow,
                             enabled = true,
                             maxLines = 1,
@@ -363,28 +335,16 @@ fun ThemeChooserScreen(
                             modifier = Modifier
                                 .width(IntrinsicSize.Max)
                         )
-
-                        LabeledCheckbox(
-                            text = stringResource(Res.string.blur_sub_window),
-                            checked = themeAttributes.blurSubWindow,
-                            enabled = true,
-                            maxLines = 1,
-                            onCheckedChange = {
-                                val newState = !themeAttributes.blurSubWindow
-                                save {
-                                    copy(themeBlurSubWindow = newState)
-                                }
-                            },
-                            modifier = Modifier
-                                .width(IntrinsicSize.Max)
-                        )
                     }
                 }
 
-                Text(stringResource(Res.string.appwidget_alpha) + ": $alphaIntPercent%")
+                Text(
+                    text = stringResource(Res.string.appwidget_alpha) + ": $alphaIntPercent%",
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
                 val state = rememberSliderState(
                     value = alpha,
-                    trackRange = MainPrefs.PREF_MIN_ALPHA..1f,
+                    trackRange = MainPrefs.PREF_MIN_ALPHA..MainPrefs.PREF_MAX_ALPHA,
                 )
                 LaunchedEffect(alpha) {
                     state.value = alpha
@@ -400,10 +360,11 @@ fun ThemeChooserScreen(
                             )
                         }
                     },
+                    modifier = Modifier.padding(horizontal = 16.dp)
                 )
 
                 Text(
-                    text = stringResource(Res.string.alpha_notice) + "\n" + stringResource(Res.string.blur_notice),
+                    text = stringResource(Res.string.blur_notice),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier
                         .padding(horizontal = 16.dp)
@@ -437,6 +398,7 @@ private fun PaletteStyle.Label() {
         PaletteStyle.TonalSpot -> Text(stringResource(Res.string.palette_tonal_spot))
         PaletteStyle.Expressive -> Text(stringResource(Res.string.palette_expressive))
         PaletteStyle.Vibrant -> Text(stringResource(Res.string.palette_vibrant))
+        PaletteStyle.Monochrome -> Text(stringResource(Res.string.palette_monochrome))
         PaletteStyle.Cmf -> Text(stringResource(Res.string.palette_cmf))
     }
 }

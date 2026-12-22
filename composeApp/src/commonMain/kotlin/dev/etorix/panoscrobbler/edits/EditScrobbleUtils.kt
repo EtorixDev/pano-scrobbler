@@ -7,11 +7,13 @@ import dev.etorix.panoscrobbler.api.Scrobblables
 import dev.etorix.panoscrobbler.api.ScrobbleEverywhere
 import dev.etorix.panoscrobbler.api.lastfm.ApiException
 import dev.etorix.panoscrobbler.api.lastfm.Artist
+import dev.etorix.panoscrobbler.api.lastfm.FULL_ARTIST_CREDIT_TAG
 import dev.etorix.panoscrobbler.api.lastfm.LastFm
 import dev.etorix.panoscrobbler.api.lastfm.ScrobbleData
 import dev.etorix.panoscrobbler.api.lastfm.ScrobbleIgnoredException
 import dev.etorix.panoscrobbler.api.lastfm.Track
 import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainz
+import dev.etorix.panoscrobbler.api.listenbrainz.ListenBrainzMbidResolver
 import dev.etorix.panoscrobbler.db.PanoDb
 import dev.etorix.panoscrobbler.db.PendingListenBrainzMutation
 import dev.etorix.panoscrobbler.db.ScrobbleSource
@@ -170,6 +172,17 @@ class EditScrobbleUtils(private val viewModelScope: CoroutineScope) {
             timestamp = if (timeMillis > 0) timeMillis else System.currentTimeMillis(),
             album = album,
             albumArtist = albumArtist,
+            extraTags = if (isNowPlaying) {
+                origScrobbleData.extraTags - ListenBrainzMbidResolver.RECORDING_MSID
+            } else {
+                sanitizeEditedExtraTags(
+                    origScrobbleData = origScrobbleData,
+                    artist = artist,
+                    track = track,
+                    album = album,
+                    albumArtist = albumArtist,
+                )
+            },
         )
         val origTrackObj = Track(
             origTrack,
@@ -207,7 +220,7 @@ class EditScrobbleUtils(private val viewModelScope: CoroutineScope) {
 
         if (isNowPlaying) {
             ScrobbleEverywhere.scrobble(scrobbleData)
-            ScrobbleEverywhere.nowPlaying(scrobbleData)
+            ScrobbleEverywhere.nowPlaying(scrobbleData, canRequest = { true })
             return Result.success(scrobbleData)
         }
 
@@ -462,6 +475,45 @@ class EditScrobbleUtils(private val viewModelScope: CoroutineScope) {
         viewModelScope.launch(Dispatchers.IO) {
             PanoDb.db.getSimpleEditsDao().delete(simpleEdit)
             _result.emit(null to Result.success(Unit))
+        }
+    }
+
+    companion object {
+        internal fun sanitizeEditedExtraTags(
+            origScrobbleData: ScrobbleData,
+            artist: String,
+            track: String,
+            album: String?,
+            albumArtist: String?,
+        ): Map<String, String> {
+            val artistChanged = !artist.equals(origScrobbleData.artist, ignoreCase = true)
+            val trackChanged = !track.equals(origScrobbleData.track, ignoreCase = true)
+            val albumChanged =
+                !album.orEmpty().equals(origScrobbleData.album.orEmpty(), ignoreCase = true)
+            val albumArtistChanged =
+                !albumArtist.orEmpty().equals(origScrobbleData.albumArtist.orEmpty(), ignoreCase = true)
+            val releaseArtistChanged =
+                albumArtistChanged || (artistChanged && origScrobbleData.albumArtist.isNullOrEmpty())
+
+            val keysToStrip = buildSet {
+                add(ListenBrainzMbidResolver.RECORDING_MSID)
+                if (artistChanged || trackChanged) {
+                    add(ListenBrainzMbidResolver.MUSICBRAINZ_TRACKID)
+                    add(ListenBrainzMbidResolver.MUSICBRAINZ_RELEASETRACKID)
+                    add(ListenBrainzMbidResolver.ISRC)
+                    add(FULL_ARTIST_CREDIT_TAG)
+                }
+                if (artistChanged) {
+                    add(ListenBrainzMbidResolver.MUSICBRAINZ_ARTISTID)
+                }
+                if (albumChanged || releaseArtistChanged) {
+                    add(ListenBrainzMbidResolver.MUSICBRAINZ_ALBUMID)
+                    add(ListenBrainzMbidResolver.MUSICBRAINZ_RELEASEGROUPID)
+                    add(ListenBrainzMbidResolver.MUSICBRAINZ_RELEASETRACKID)
+                }
+            }
+
+            return origScrobbleData.extraTags.filterKeys { it !in keysToStrip }
         }
     }
 }
